@@ -2,34 +2,44 @@
 
 Progressive Web App für Leistungsberechnung und Fluginformationen für Luftfahrzeuge.
 
-## Selbstständige Nutzung — `index.html` per Doppelklick
+## Zwei Wege zum Starten
 
-Die `index.html` ist vollständig **eigenständig lauffähig**: alle Assets (React-Bundle, Manifest, App-Icon) sind inline. Datei einfach doppelklicken — es läuft im Browser ohne zusätzlichen Server.
+### 1. Als installierbare PWA — `start.bat` (empfohlen)
 
-> Hinweis: Beim Öffnen via `file://` wird der Service Worker automatisch übersprungen (Browser blockieren SWs außerhalb von HTTP(S)). Die App funktioniert trotzdem komplett offline, da alles im HTML enthalten ist. „Als App installieren" braucht HTTP(S) — siehe unten.
+Doppelklick auf **`start.bat`**. Ein lokaler Server wird gestartet (Port 8765), der Browser öffnet automatisch `http://localhost:8765/`.
 
-## Optionale HTTP(S)-Bereitstellung (installierbare PWA)
+- Service Worker registriert sich → App wird komplett offline nutzbar
+- Chrome/Edge zeigt „App installieren" (Symbol rechts in der Adressleiste bzw. Menü → „App installieren")
+- Nach der Installation läuft die App im eigenen Fenster, offline, mit Icon im Startmenü
 
-Wenn die App als installierbare PWA verhalten soll (Add to Home Screen, echter Offline-Cache über Service Worker, Standalone-Fenster), von einem Webserver ausliefern. `sw.js` sorgt für Offline-Caching.
-
-### Lokal
-```powershell
-python -m http.server 8080
-# oder
-npx serve .
+Anderer Port, falls 8765 belegt:
 ```
-Dann `http://localhost:8080/` öffnen.
+start.bat 9000
+```
 
-### GitHub Pages
-1. Settings → Pages → Source: `main` / `/ (root)`
-2. App erscheint unter `https://<user>.github.io/LSVGZ-Performance-Alex/`
+**Voraussetzungen:** Windows 10/11 mit PowerShell (Standard). Keine weitere Software erforderlich — der Server ist rein PowerShell/.NET.
+
+### 2. Ohne Server — `index.html` per Doppelklick
+
+Öffnet die App direkt aus dem Dateisystem. Kein Service Worker (Browser blockieren SWs für `file://`), aber die App ist trotzdem komplett funktionsfähig — Manifest und Icon sind inline. Nicht „installierbar" als PWA.
+
+## Deployment auf GitHub Pages
+
+Wenn du GitHub Pages aktivierst, ist die installierbare PWA global unter deiner Pages-URL verfügbar:
+
+1. GitHub → Repo → Settings → Pages → Source: `main` / `/ (root)`
+2. Nach Deploy: `https://<user>.github.io/LSVGZ-Performance-Alex/`
 3. `.nojekyll` verhindert die Jekyll-Verarbeitung
 
 ## Dateien
 
-- `index.html` — Standalone-PWA (Manifest + Icon inline)
-- `sw.js` — Service Worker (nur bei HTTP(S) aktiv)
-- `LSVGZ-Aircraft-Alex.html` — Original-Quelle
+| Datei | Zweck |
+|---|---|
+| `index.html` | Standalone-PWA — Manifest + Icon inline |
+| `sw.js` | Service Worker (nur bei HTTP(S) aktiv) |
+| `start.bat` | Ein-Klick-Launcher (Windows) |
+| `start-pwa.ps1` | Lokaler HTTP-Server in PowerShell |
+| `LSVGZ-Aircraft-Alex.html` | Original-Quelle |
 
 ## Version
 
