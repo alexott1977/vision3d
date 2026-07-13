@@ -1,12 +1,26 @@
-const CACHE_VERSION = 'lsvgz-v1.5-2026-07-13';
+const CACHE_VERSION = 'lsvgz-v1.5-2026-07-13-2';
 const CORE_ASSETS = [
   './',
-  './index.html'
+  './index.html',
+  './manifest.webmanifest',
+  './pwa-icon.svg',
+  './apple-touch-icon.png',
+  './favicon-32.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-192-maskable.png',
+  './icons/icon-512-maskable.png'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll(CORE_ASSETS))
+    caches.open(CACHE_VERSION).then((cache) =>
+      Promise.all(
+        CORE_ASSETS.map((url) =>
+          cache.add(url).catch((err) => console.warn('SW skip cache:', url, err))
+        )
+      )
+    )
   );
   self.skipWaiting();
 });

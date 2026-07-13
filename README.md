@@ -2,44 +2,58 @@
 
 Progressive Web App für Leistungsberechnung und Fluginformationen für Luftfahrzeuge.
 
-## Zwei Wege zum Starten
+## Als installierbare PWA auf Android & iPhone
 
-### 1. Als installierbare PWA — `start.bat` (empfohlen)
+Damit PWA-Installation und Service Worker auf dem Smartphone funktionieren, muss die App per **HTTPS** ausgeliefert werden. Der lokale Server (`start.bat`) reicht dafür **nicht** — er läuft nur auf `localhost`, nicht öffentlich mit HTTPS.
 
-Doppelklick auf **`start.bat`**. Ein lokaler Server wird gestartet (Port 8765), der Browser öffnet automatisch `http://localhost:8765/`.
+### Hosting-Optionen (alle unterstützen private Quelle → öffentliche/geschützte HTTPS-URL)
 
-- Service Worker registriert sich → App wird komplett offline nutzbar
-- Chrome/Edge zeigt „App installieren" (Symbol rechts in der Adressleiste bzw. Menü → „App installieren")
-- Nach der Installation läuft die App im eigenen Fenster, offline, mit Icon im Startmenü
+| Anbieter | Kosten | Setup |
+|---|---|---|
+| **GitHub Pages** | kostenlos, aber **nur bei public Repo** oder mit GitHub Pro/Team | Repo public schalten → Settings → Pages → Source `main`/`/ (root)` |
+| **Cloudflare Pages** | kostenlos, unterstützt private GitHub-Repos | `pages.cloudflare.com` → Connect to Git → `LSVGZ-Performance-Alex` |
+| **Netlify** | kostenlos, unterstützt private GitHub-Repos | `app.netlify.com` → Add new site → Import from Git |
+| **Vercel** | kostenlos, unterstützt private GitHub-Repos | `vercel.com/new` → Import Git Repository |
 
-Anderer Port, falls 8765 belegt:
-```
-start.bat 9000
-```
+Alle drei liefern ohne Buildschritt (`Framework: Other`, kein Build-Command, Publish-Verzeichnis: `/`).
 
-**Voraussetzungen:** Windows 10/11 mit PowerShell (Standard). Keine weitere Software erforderlich — der Server ist rein PowerShell/.NET.
+> Hinweis: Beim aktuellen Repo-/Plan-Status ist GitHub Pages von der API abgelehnt worden („Your current plan does not support GitHub Pages for this repository"). Cloudflare Pages ist der bequemste Ersatz.
 
-### 2. Ohne Server — `index.html` per Doppelklick
+### Installation auf Android (Chrome / Edge / Samsung Internet)
+1. HTTPS-URL im Browser öffnen
+2. Adressleisten-Menü ⋮ → **„App installieren"** / „Zum Startbildschirm hinzufügen"
+3. App startet im eigenen Fenster (kein Browser-Chrome), Icon liegt im App-Drawer
 
-Öffnet die App direkt aus dem Dateisystem. Kein Service Worker (Browser blockieren SWs für `file://`), aber die App ist trotzdem komplett funktionsfähig — Manifest und Icon sind inline. Nicht „installierbar" als PWA.
+### Installation auf iPhone / iPad (Safari)
+1. HTTPS-URL in **Safari** öffnen (Chrome auf iOS unterstützt PWA-Installation nicht)
+2. Teilen-Icon (Rechteck mit Pfeil nach oben) → **„Zum Home-Bildschirm"**
+3. Name bestätigen → App startet standalone im eigenen Fenster
 
-## Deployment auf GitHub Pages
+## Lokal ausprobieren
 
-Wenn du GitHub Pages aktivierst, ist die installierbare PWA global unter deiner Pages-URL verfügbar:
+### Windows: `start.bat`
+Doppelklick auf **`start.bat`** — lokaler PowerShell-Server läuft auf `http://localhost:8765/`, Browser öffnet automatisch. Service Worker registriert sich (localhost gilt bei Chrome als „secure context"), sodass „App installieren" bereits auf dem PC funktioniert.
 
-1. GitHub → Repo → Settings → Pages → Source: `main` / `/ (root)`
-2. Nach Deploy: `https://<user>.github.io/LSVGZ-Performance-Alex/`
-3. `.nojekyll` verhindert die Jekyll-Verarbeitung
+Anderer Port: `start.bat 9000`
+
+### `index.html` per Doppelklick (Fallback)
+Läuft aus dem Dateisystem, aber ohne PWA-Installation (Browser blockieren Service Worker unter `file://`). Alle Ressourcen liegen im selben Ordner und werden vom Browser dennoch geladen.
 
 ## Dateien
 
 | Datei | Zweck |
 |---|---|
-| `index.html` | Standalone-PWA — Manifest + Icon inline |
-| `sw.js` | Service Worker (nur bei HTTP(S) aktiv) |
-| `start.bat` | Ein-Klick-Launcher (Windows) |
-| `start-pwa.ps1` | Lokaler HTTP-Server in PowerShell |
-| `LSVGZ-Aircraft-Alex.html` | Original-Quelle |
+| `index.html` | React-App (inline gebündelt) |
+| `manifest.webmanifest` | PWA-Manifest — Name, Farben, PNG-Icons |
+| `sw.js` | Service Worker — cached alle Assets für Offline-Nutzung |
+| `pwa-icon.svg` | Browser-Favicon (SVG, HiDPI-freundlich) |
+| `favicon-32.png` | PNG-Fallback-Favicon |
+| `apple-touch-icon.png` | iOS Home-Screen-Icon (180×180 PNG) |
+| `icons/icon-192.png` | Android Launcher-Icon (192×192) |
+| `icons/icon-512.png` | Android Launcher-Icon (512×512) |
+| `icons/icon-*-maskable.png` | Android Maskable-Icons (Safe Zone berücksichtigt) |
+| `start.bat` / `start-pwa.ps1` | Windows-Launcher inkl. lokalem HTTP-Server |
+| `.nojekyll` | verhindert Jekyll-Verarbeitung auf GitHub Pages |
 
 ## Version
 
