@@ -1,9 +1,7 @@
 const CACHE_VERSION = 'lsvgz-v1.5-2026-07-13';
 const CORE_ASSETS = [
   './',
-  './index.html',
-  './manifest.webmanifest',
-  './pwa-icon.svg'
+  './index.html'
 ];
 
 self.addEventListener('install', (event) => {

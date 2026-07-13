@@ -2,33 +2,34 @@
 
 Progressive Web App für Leistungsberechnung und Fluginformationen für Luftfahrzeuge.
 
-## Inhalt
+## Selbstständige Nutzung — `index.html` per Doppelklick
 
-- `index.html` — Single-File-App (React inline gebündelt)
-- `manifest.webmanifest` — PWA-Manifest
-- `sw.js` — Service Worker (Offline-Cache)
-- `pwa-icon.svg` — App-Icon
-- `LSVGZ-Aircraft-Alex.html` — Original-Quelle
+Die `index.html` ist vollständig **eigenständig lauffähig**: alle Assets (React-Bundle, Manifest, App-Icon) sind inline. Datei einfach doppelklicken — es läuft im Browser ohne zusätzlichen Server.
 
-## Lokal starten
+> Hinweis: Beim Öffnen via `file://` wird der Service Worker automatisch übersprungen (Browser blockieren SWs außerhalb von HTTP(S)). Die App funktioniert trotzdem komplett offline, da alles im HTML enthalten ist. „Als App installieren" braucht HTTP(S) — siehe unten.
 
-Ein einfacher Static-Server reicht (Service Worker benötigt HTTP, kein `file://`):
+## Optionale HTTP(S)-Bereitstellung (installierbare PWA)
 
+Wenn die App als installierbare PWA verhalten soll (Add to Home Screen, echter Offline-Cache über Service Worker, Standalone-Fenster), von einem Webserver ausliefern. `sw.js` sorgt für Offline-Caching.
+
+### Lokal
 ```powershell
-# Beispiel 1: mit Python
 python -m http.server 8080
-
-# Beispiel 2: mit Node
+# oder
 npx serve .
 ```
+Dann `http://localhost:8080/` öffnen.
 
-Dann `http://localhost:8080/` im Browser öffnen und über das Browser-Menü "Zum Startbildschirm hinzufügen" / "Installieren" wählen.
-
-## Deployment via GitHub Pages
-
+### GitHub Pages
 1. Settings → Pages → Source: `main` / `/ (root)`
-2. Nach dem Deploy ist die App unter `https://<user>.github.io/LSVGZ-Performance-Alex/` erreichbar.
-3. Die `.nojekyll`-Datei verhindert die Jekyll-Verarbeitung.
+2. App erscheint unter `https://<user>.github.io/LSVGZ-Performance-Alex/`
+3. `.nojekyll` verhindert die Jekyll-Verarbeitung
+
+## Dateien
+
+- `index.html` — Standalone-PWA (Manifest + Icon inline)
+- `sw.js` — Service Worker (nur bei HTTP(S) aktiv)
+- `LSVGZ-Aircraft-Alex.html` — Original-Quelle
 
 ## Version
 
