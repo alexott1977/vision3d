@@ -4,7 +4,7 @@
   "description": "Leistungsberechnung und Fluginformationen für Luftfahrzeuge",
   "start_url": "./",
   "scope": "./",
-  "id": "/LSVGZ-Performance-Alex/",
+  "id": "/vision3d/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait",
