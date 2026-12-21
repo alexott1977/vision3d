@@ -833,9 +833,10 @@ async function loadPlaces() {
   state.places = (await kvGet('places').catch(() => null)) || [];
 }
 
+const DATA_BASE = 'https://alexott1977.github.io/querschnitt-app/data/';
 async function fetchRemoteManifest() {
   try {
-    const r = await fetch('data/manifest.json', { cache: 'no-cache' });
+    const r = await fetch(DATA_BASE + 'manifest.json', { cache: 'no-cache' });
     if (r.ok) return await r.json();
   } catch (_) { /* offline */ }
   return null;
@@ -848,8 +849,8 @@ async function refreshPack(force = false) {
   if (remote && (force || !sameBuild)) {
     setStatus('Lade Datenpaket …');
     const [packRes, airRes] = await Promise.all([
-      fetch('data/pack.bin.gz', { cache: 'no-cache' }),
-      fetch('data/airports.json', { cache: 'no-cache' }),
+      fetch(DATA_BASE + 'pack.bin.gz', { cache: 'no-cache' }),
+      fetch(DATA_BASE + 'airports.json', { cache: 'no-cache' }),
     ]);
     if (!packRes.ok || !airRes.ok) throw new Error('Download des Datenpakets fehlgeschlagen.');
     const bytes = await gunzip(await packRes.arrayBuffer());
