@@ -51,6 +51,10 @@ $mime = @{
     '.txt'  = 'text/plain; charset=utf-8'
     '.woff' = 'font/woff'
     '.woff2'= 'font/woff2'
+    '.gz'   = 'application/octet-stream'
+    '.bin'  = 'application/octet-stream'
+    '.pbf'  = 'application/x-protobuf'
+    '.glb'  = 'model/gltf-binary'
 }
 
 $rootFull = [System.IO.Path]::GetFullPath($root)
@@ -85,6 +89,9 @@ while ($listener.IsListening) {
                 $res.Headers.Add('Service-Worker-Allowed', '/')
             } else {
                 $res.Headers.Add('Cache-Control', 'no-cache')
+            }
+            if ($ext -eq '.gz') {
+                $res.Headers.Add('Content-Encoding', 'gzip')
             }
             $bytes = [System.IO.File]::ReadAllBytes($full)
             $res.ContentLength64 = $bytes.LongLength
