@@ -185,6 +185,7 @@ Error generating stack: `+e.message+`
                 'flex:1;width:100%;border:none;display:block;background:#070d1c');
               var container = mainEl ? mainEl.parentElement : document.body;
               container.appendChild(xsFrame);
+              xsFrame.addEventListener('load', syncXsTheme);
             }
             xsFrame.style.display = 'block';
           } else {
@@ -197,6 +198,12 @@ Error generating stack: `+e.message+`
           }
         }
 
+        // Dunkelmodus der App (Klasse „dark“ auf <html>) an den Querschnitt weitergeben
+        function syncXsTheme() {
+          if (!xsFrame || !xsFrame.contentWindow) return;
+          xsFrame.contentWindow.postMessage({ type: 'lsvgz-theme', dark: document.documentElement.classList.contains('dark') }, location.origin);
+        }
+        new MutationObserver(syncXsTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
         setTimeout(injectXsTab, 800);
       })();
     </script>

@@ -226,6 +226,10 @@
     .wp-handle-wrap { background: none; border: 0; }
     .wp-handle { width: 44px; height: 44px; border-radius: 50%; background: rgba(224,64,251,.35); border: 2px solid #e040fb; display: flex; align-items: center; justify-content: center; touch-action: none; cursor: grab; }
     .wp-handle::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #e040fb; border: 2px solid #fff; }
+      /* Hell-Modus (von der LSVGZ-App gesetzt) */
+    html.light { color-scheme: light; --bg: #eef3fb; --glass: rgba(255,255,255,0.92); --line: #c7d3ea; --text: #13213d; --muted: #4f6287; }
+    html.light body { background: var(--bg); color: var(--text); }
+    html.light .helpbox h4, html.light .helpclose { color: #2b3c5e; }
   </style>
 </head>
 <body>
@@ -3497,7 +3501,7 @@ function drawElev(s) {
   ctx.fill();
   ctx.restore();
   // Achsen
-  ctx.fillStyle = '#9fb3d1';
+  ctx.fillStyle = isLightTheme() ? '#2b3c5e' : '#9fb3d1';
   ctx.font = '11px system-ui, sans-serif';
   ctx.textAlign = 'right';
   for (const ft of altTicksFt()) {
@@ -4341,6 +4345,14 @@ function drawRainMap() {
   state.rainKey = key;
 }
 
+// Hell-/Dunkelmodus: die einbettende LSVGZ-App setzt die Klasse „light“ per Nachricht
+function isLightTheme() { return document.documentElement.classList.contains('light'); }
+window.addEventListener('message', (e) => {
+  if (e.source !== window.parent || !e.data || e.data.type !== 'lsvgz-theme') return;
+  document.documentElement.classList.toggle('light', !e.data.dark);
+  document.documentElement.style.colorScheme = e.data.dark ? 'dark' : 'light';
+  if (state.route && state.manifest) drawSection();
+});
 function drawSection(opts = {}) {
   drawRainMap();
   if (!state.route || !state.manifest) return;
@@ -4387,7 +4399,7 @@ function drawSection(opts = {}) {
   const eta = computeEta(sd, planM, tas);
   state.eta = eta;
 
-  ctx.fillStyle = '#070d1c';
+  ctx.fillStyle = isLightTheme() ? '#eef3fb' : '#070d1c';
   ctx.fillRect(0, 0, cssW, cssH);
   // Himmel-Verlauf wie bei cloudpath.app: oben kräftiges Blau, zum Horizont hin heller
   const sky = ctx.createLinearGradient(0, padT, 0, padT + H);
@@ -4464,7 +4476,7 @@ function drawSection(opts = {}) {
     ctx.fillText(ft === 0 ? 'SFC' : flLabel(ft), padL - 6, y + 4);
   }
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#9fb3d1';
+  ctx.fillStyle = isLightTheme() ? '#2b3c5e' : '#9fb3d1';
   for (let m = 0; m <= topRealM(); m += 1500) ctx.fillText(narrow ? fmtInt(m) : `${fmtInt(m)} m`, padL + W + 6, yOf(m) + 4);
   ctx.restore();
 
@@ -4786,7 +4798,7 @@ function drawSection(opts = {}) {
   // Achse mit km, Flugkategorie und Städten/Flugplätzen liegt außerhalb des beschnittenen Diagramms
   // Kilometer-Skala und Flugkategorie-Leiste
   ctx.font = '11px system-ui, sans-serif';
-  ctx.fillStyle = '#9fb3d1';
+  ctx.fillStyle = isLightTheme() ? '#2b3c5e' : '#9fb3d1';
   ctx.textAlign = 'center';
   // Kilometer-Abstand so waehlen, dass Beschriftungen mindestens 62 px auseinanderliegen
   const tickKm = [10, 25, 50, 100, 200].find((k) => (k / len) * W >= 62) || 200;
