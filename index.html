@@ -180,7 +180,7 @@ Error generating stack: `+e.message+`
               xsFrame = document.createElement('iframe');
               xsFrame.src = './cross-section/index.html';
               xsFrame.id = 'xs-iframe';
-              xsFrame.allow = 'geolocation';
+              xsFrame.allow = 'geolocation; accelerometer; gyroscope';
               xsFrame.setAttribute('style',
                 'flex:1;width:100%;border:none;display:block;background:#070d1c');
               var container = mainEl ? mainEl.parentElement : document.body;
@@ -198,6 +198,44 @@ Error generating stack: `+e.message+`
         }
 
         setTimeout(injectXsTab, 800);
+      })();
+    </script>
+    <script>
+      /* Header auf kleinen Bildschirmen zuklappbar */
+      (function(){
+        function setupCollapsibleHeader(){
+          var h=document.querySelector('header');
+          if(!h){setTimeout(setupCollapsibleHeader,500);return;}
+          var inner=h.querySelector('div');
+          if(!inner||h.dataset.coll)return;
+          h.dataset.coll='1';
+          var togBtn=document.createElement('button');
+          togBtn.id='hdr-toggle';
+          togBtn.setAttribute('style',
+            'display:none;position:absolute;right:8px;top:50%;transform:translateY(-50%);'+
+            'background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.25);'+
+            'border-radius:6px;color:#fff;font-size:16px;padding:2px 8px;cursor:pointer;z-index:30;'+
+            'line-height:1.2');
+          togBtn.textContent='\u25B2';
+          togBtn.title='Header ein-/ausblenden';
+          h.style.position='relative';
+          h.appendChild(togBtn);
+          var collapsed=false;
+          var style=document.createElement('style');
+          style.textContent=
+            '@media(max-width:768px){#hdr-toggle{display:block!important}}'+
+            '.hdr-collapsed>div>*:not(img){display:none!important}'+
+            '.hdr-collapsed>div{padding-top:4px!important;padding-bottom:4px!important;gap:6px!important}'+
+            '.hdr-collapsed>div>img{width:28px!important;height:28px!important}'+
+            '.hdr-collapsed #hdr-toggle{top:50%}';
+          document.head.appendChild(style);
+          togBtn.addEventListener('click',function(){
+            collapsed=!collapsed;
+            if(collapsed){h.classList.add('hdr-collapsed');togBtn.textContent='\u25BC';}
+            else{h.classList.remove('hdr-collapsed');togBtn.textContent='\u25B2';}
+          });
+        }
+        setTimeout(setupCollapsibleHeader,1000);
       })();
     </script>
   </body>

@@ -2732,8 +2732,9 @@ function init3d(T) {
   if (view3d.renderer) return;
   const host = document.getElementById('view3d');
   host.textContent = '';
-  const renderer = new T.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const mobile = window.innerWidth < 768 || navigator.maxTouchPoints > 1;
+  const renderer = new T.WebGLRenderer({ antialias: !mobile, powerPreference: mobile ? 'low-power' : 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2));
   host.appendChild(renderer.domElement);
   const scene = new T.Scene();
   scene.background = new T.Color(0x9fc3e6);
@@ -2988,14 +2989,19 @@ function routeSAtLatLng(lat, lon) {
 // Gelände-Netz um die Strecke aus dem Datenpaket (TERRAIN, sonst HSURF)
 function buildTerrain(T) {
   const v = view3d;
-  // Gelände als Netz entlang der Strecke (alle 100 m). Quer dazu: innerhalb von ±5 km alle 100 m
-  // (Berge auf der Strecke hochauflösend), außen bis ±20 km alle 500 m.
   const total = state.route.length;
-  const DS = 0.1;
+  const mobile = window.innerWidth < 768 || navigator.maxTouchPoints > 1;
+  const DS = mobile ? 0.2 : 0.1;
   const offs = [];
-  for (let k = 0; k < 30; k++) offs.push(-20 + k * 0.5);
-  for (let k = 0; k <= 100; k++) offs.push(-5 + k * 0.1);
-  for (let k = 0; k < 30; k++) offs.push(5.5 + k * 0.5);
+  if (mobile) {
+    for (let k = 0; k < 15; k++) offs.push(-20 + k * 1.0);
+    for (let k = 0; k <= 50; k++) offs.push(-5 + k * 0.2);
+    for (let k = 0; k < 15; k++) offs.push(5.5 + k * 1.0);
+  } else {
+    for (let k = 0; k < 30; k++) offs.push(-20 + k * 0.5);
+    for (let k = 0; k <= 100; k++) offs.push(-5 + k * 0.1);
+    for (let k = 0; k < 30; k++) offs.push(5.5 + k * 0.5);
+  }
   const NX = offs.length;
   const nA = Math.ceil(total / DS) + 1;
   const col = new Float32Array(nA * NX * 3);
@@ -3350,7 +3356,7 @@ function update3d(opts = {}) {
 function drawElev(s) {
   const cv = document.getElementById('elev');
   if (!cv || !state.route || !state.manifest) return;
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = Math.min(window.devicePixelRatio || 1, (window.innerWidth < 768) ? 1.5 : 2);
   const w = cv.clientWidth || 600, h = 180;
   cv.width = Math.round(w * dpr);
   cv.height = Math.round(h * dpr);
@@ -4278,7 +4284,8 @@ function drawSection(opts = {}) {
   drawRainMap();
   if (!state.route || !state.manifest) return;
   const canvas = el.chart;
-  const dpr = window.devicePixelRatio || 1;
+  const mobileDpr = (window.innerWidth < 768 || navigator.maxTouchPoints > 1);
+  const dpr = Math.min(window.devicePixelRatio || 1, mobileDpr ? 1.5 : 2);
   const cssW = canvas.clientWidth || 800;
   const fsChart = canvas.parentElement && canvas.parentElement.classList.contains('fsview');
   const cssH = fsChart
@@ -6425,9 +6432,8 @@ function init() {
       view3d.last = ts;
       view3d.s = Math.min(total, view3d.s + (dt * total) / 40); // ganze Strecke in 40 s
       if (view3d.s >= total) { stop(); return; }
-      // Beim Abspielen den teuren 2D-Querschnitt nur jeden 6. Frame mitzeichnen – 3D bleibt flüssig,
-      // der Haupt-Thread frei, damit „Pause" sofort greift.
-      update3d({ light: (frame++ % 6) !== 0 });
+      const skip = (window.innerWidth < 768 || navigator.maxTouchPoints > 1) ? 10 : 6;
+      update3d({ light: (frame++ % skip) !== 0 });
       view3d.playRaf = requestAnimationFrame(step);
     };
     view3d.playRaf = requestAnimationFrame(step);
