@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'lsvgz-v2.0-2026-12-21';
+const CACHE_VERSION = 'lsvgz-v2.1-2026-12-23';
 const CORE_ASSETS = [
   './',
   './index.html',
