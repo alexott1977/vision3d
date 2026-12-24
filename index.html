@@ -157,6 +157,10 @@ Error generating stack: `+e.message+`
           if (!n) { setTimeout(injectXsTab, 500); return; }
           var scrollDiv = n.querySelector('div') || n;
           if (document.getElementById('xs-tab-btn')) return;
+          var st = document.createElement('style');
+          st.textContent = 'nav.xs-on button:not(#xs-tab-btn){border-bottom-color:transparent!important;color:#94a3b8!important}' +
+            'nav.xs-on button:not(#xs-tab-btn) span{font-weight:400!important}nav.xs-on button:not(#xs-tab-btn) svg{stroke-width:1.6}';
+          document.head.appendChild(st);
 
           var btn = document.createElement('button');
           btn.id = 'xs-tab-btn';
@@ -233,6 +237,9 @@ Error generating stack: `+e.message+`
           var btn = document.getElementById('xs-tab-btn');
           if (!btn) return;
           var subnav = ensureXsSubNav();
+          // Solange X-Section offen ist, darf kein anderer Reiter als gewählt erscheinen
+          var tabs = findNav();
+          if (tabs) tabs.classList.toggle('xs-on', show);
 
           if (show) {
             btn.style.color = '#38bdf8';
