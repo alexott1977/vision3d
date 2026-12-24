@@ -1,6 +1,6 @@
 {
-  "name": "LSVGZ Performance",
-  "short_name": "LSVGZ",
+  "name": "Aviate-Vision3D",
+  "short_name": "Aviate-Vision3D",
   "description": "Leistungsberechnung und Fluginformationen für Luftfahrzeuge",
   "start_url": "./",
   "scope": "./",
