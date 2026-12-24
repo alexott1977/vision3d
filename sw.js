@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'lsvgz-v2.1-2026-12-24';
+const CACHE_VERSION = 'lsvgz-v2.1-2026-12-24b';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -29,7 +29,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('lsvgz-') && k !== CACHE_VERSION).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -42,14 +42,25 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
 
   if (req.mode === 'navigate') {
+    // Jede Seite unter ihrer eigenen Adresse ablegen: auch der X-Section-Rahmen ist eine Navigation
+    // und darf die Startseite im Speicher nicht überschreiben.
+    const root = new URL('./', self.registration.scope).pathname;
+    const isStart = url.pathname === root || url.pathname === root + 'index.html';
+    const key = isStart ? './index.html' : url.origin + url.pathname;
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_VERSION).then((c) => c.put('./index.html', copy));
+          if (res.ok) {
+            const copy = res.clone();
+            event.waitUntil(caches.open(CACHE_VERSION).then((c) => c.put(key, copy)));
+          }
           return res;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() =>
+          caches.match(key).then((hit) =>
+            hit || (req.destination === 'iframe' ? Response.error() : caches.match('./index.html'))
+          )
+        )
     );
     return;
   }
