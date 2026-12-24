@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'lsvgz-v2.1-2026-12-24c';
+const CACHE_VERSION = 'lsvgz-v2.1-2026-12-24d';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -44,6 +44,8 @@ self.addEventListener('fetch', (event) => {
   // Wetterdaten und Höhenmodell immer vom Server: die X-Section speichert sie selbst (IndexedDB).
   // Aus diesem Speicher käme sonst dauerhaft der alte Stand.
   if (url.origin === location.origin && /\/(data|dem)\//.test(url.pathname)) return;
+  // Rücksprung der NOTAM-Anmeldung: trägt einen Einmal-Code in der Adresse, gehört in keinen Speicher
+  if (url.pathname.endsWith('/notam-login.html')) return;
 
   if (req.mode === 'navigate') {
     // Jede Seite unter ihrer eigenen Adresse ablegen: auch der X-Section-Rahmen ist eine Navigation
