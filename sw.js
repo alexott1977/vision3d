@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'lsvgz-v2.1-2026-12-24b';
+const CACHE_VERSION = 'lsvgz-v2.1-2026-12-24c';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -40,6 +40,10 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+
+  // Wetterdaten und Höhenmodell immer vom Server: die X-Section speichert sie selbst (IndexedDB).
+  // Aus diesem Speicher käme sonst dauerhaft der alte Stand.
+  if (url.origin === location.origin && /\/(data|dem)\//.test(url.pathname)) return;
 
   if (req.mode === 'navigate') {
     // Jede Seite unter ihrer eigenen Adresse ablegen: auch der X-Section-Rahmen ist eine Navigation
