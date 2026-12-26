@@ -157,8 +157,9 @@
     .v3lab.mk { color: #00e5ff; font-weight: 700; font-size: 12px; }
     .v3lab.cl { color: #bfeaff; font-weight: 700; font-size: 11px; }
     .v3lab.as { color: #cfe8ff; font-weight: 600; }
+    .v3lab.apr { color: #ff7ad0; font-weight: 700; font-size: 11px; }
     /* In der Synthetic Vision nur Luftraum-Labels zeigen (Orte/Wolken ausblenden) */
-    .v3labels.svmode .v3lab:not(.as) { display: none; }
+    .v3labels.svmode .v3lab:not(.as):not(.apr) { display: none; }
     /* …es sei denn, „Orte & Plätze" ist an: dann Städte und Flugplätze wieder zeigen */
     .v3labels.svmode.svplaces .v3lab.city, .v3labels.svmode.svplaces .v3lab.ap { display: block; }
     .elev { touch-action: pan-y; display: block; width: 100%; height: 180px; margin-top: 10px; border-radius: 12px; background: #070d1c; border: 1px solid var(--line); }
@@ -4791,7 +4792,7 @@ function placeLabels3d() {
   const sv = v.labelBox.classList.contains('svmode'), pl = v.labelBox.classList.contains('svplaces');
   for (const L of [...v.labels, ...(v.asLabels || [])]) {
     const k = L.el.classList;
-    if (sv && !k.contains('as') && !(pl && (k.contains('city') || k.contains('ap')))) continue;   // per CSS ausgeblendet
+    if (sv && !k.contains('as') && !k.contains('apr') && !(pl && (k.contains('city') || k.contains('ap')))) continue;   // per CSS ausgeblendet
     q.set(L.x, L.g * V3_VEX + 0.01, L.z).project(v.camera);
     const ok = q.z < 1 && Math.abs(q.x) <= 1.05 && Math.abs(q.y) <= 1.05;
     if (!ok) { L.el.style.display = 'none'; continue; }
@@ -6233,6 +6234,96 @@ function addPrecip3d(T, sd, parent) {
   }
 }
 
+/* ---------- Instrumentenanfluege Memmingen EDJA ----------
+   Quellen, alle Luftfahrthandbuch Deutschland (DFS): AD 2 EDJA 2-5 Flugplatzkarte (ARP
+   N 47 59 19.76 E 010 14 22.14, Bahn 2630 x 45 m, 059 Grad rechtweisend, Schwellen 2079 und
+   2053 ft), AD 2 EDJA 1-4 festgelegte Strecken (LDA 24 = 2401 m, also versetzte Schwelle),
+   AD 2 EDJA 1-6 Navigationsanlagen (Localizer IAME und IAMW, DME IAMW, NDB ALG),
+   AD 2 EDJA 4-6-1 RNP RWY 06 und AD 2 EDJA 4-2-2 ILS or LOC RWY 24,
+   AD 2 EDJA 3-1-4 STAR RWY 24 (amtliche Koordinaten von JA438).
+
+   Die Mittellinie kommt aus den beiden Localizer-Antennen: 59,32 Grad rechtweisend, die Karte
+   nennt 059. Die Schwellen folgen daraus mit Bahnlaenge und LDA. Gegenproben: die beiden
+   Gleitwegsender liegen damit 127 und 122 m seitlich der Achse (ueblich sind 120 m), der amtlich
+   veroeffentlichte Punkt JA438 liegt 84 m neben der Rechnung und trifft die 10,1 DME der Karte
+   auf 0,01 NM, und die Gleitweghoehen treffen die Kartenwerte auf 11 ft.
+
+   TUXNE und JA240 stehen auf 6,1 und 8,1 DME IAMW, FIMPE auf 5,9 NM vor der Schwelle 06.
+   Die Hoehen an der Schwelle sind Schwellenhoehe plus TCH 50 ft (06) und RDH 57 ft (24).
+
+   Darstellung zur Lagebeurteilung, damit man sieht, wo der Instrumentenverkehr herunterkommt.
+   Keine Navigationsgrundlage: dafuer gelten die Anflugkarten des Luftfahrthandbuchs. */
+const EDJA_LL = { lat: 47.988822, lon: 10.239483 };
+const EDJA_NAH_KM = 30;          // nur zeichnen, wenn die Strecke so nah an Memmingen vorbeifuehrt
+const EDJA_APR = [
+  { id: 'ILS RWY 24', pts: [
+    { n: 'JA438', lat: 48.078428, lon: 10.466167, ft: 4000 },
+    { n: 'JA240', lat: 48.060806, lon: 10.423985, ft: 4000 },
+    { n: 'TUXNE', lat: 48.043829, lon: 10.381225, ft: 4000 },
+    { n: 'RWY 24', lat: 47.993800, lon: 10.252020, ft: 2110 }] },
+  { id: 'RNP RWY 06', pts: [
+    { n: 'FIMPE', lat: 47.932711, lon: 10.098185, ft: 4000 },
+    { n: '2 NM', lat: 47.965817, lon: 10.181552, ft: 2770 },
+    { n: 'RWY 06', lat: 47.982795, lon: 10.224303, ft: 2129 }] },
+];
+const EDJA_ALG = { n: 'ALG', lat: 47.997381, lon: 10.262189, ft: 6000 };
+
+function edjaNah() {
+  const sm = (state.route && state.route.samples) || [];
+  if (!sm.length) return false;
+  const e = toXY(EDJA_LL.lat, EDJA_LL.lon);
+  for (const q of sm) {
+    const p = toXY(q.lat, q.lon);
+    if (Math.hypot(p.x - e.x, p.z - e.z) <= EDJA_NAH_KM) return true;
+  }
+  return false;
+}
+
+function addAnfluege3d(T, parent) {
+  if (!edjaNah()) return;
+  const v = view3d;
+  const y = (ft) => (ft / FT_PER_M / 1000) * V3_VEX;
+  const matLinie = new T.LineBasicMaterial({ color: 0xff3fb5, transparent: true, opacity: 0.95 });
+  const matLot = new T.LineBasicMaterial({ color: 0xff3fb5, transparent: true, opacity: 0.35 });
+  const lot = [];
+  const schild = (text, lat, lon, ft) => {
+    const el = document.createElement('div');
+    el.className = 'v3lab apr';
+    el.textContent = text;
+    v.labelBox.appendChild(el);
+    const p = toXY(lat, lon);
+    v.labels.unshift({ el, x: p.x, z: p.z, g: ft / FT_PER_M / 1000, apr: true });
+  };
+  for (const a of EDJA_APR) {
+    const pos = [];
+    for (let i = 0; i < a.pts.length - 1; i++) {
+      const A = a.pts[i], B = a.pts[i + 1], N = 24;
+      const letzte = i === a.pts.length - 2;
+      for (let k = 0; k <= (letzte ? N : N - 1); k++) {
+        const t = k / N;
+        const p = toXY(A.lat + (B.lat - A.lat) * t, A.lon + (B.lon - A.lon) * t);
+        pos.push(p.x, y(A.ft + (B.ft - A.ft) * t), p.z);
+      }
+    }
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    parent.add(new T.Line(geo, matLinie));
+    // Senkrechtes Lot zum Boden: sonst laesst sich im Bild nicht sagen, wo der Punkt steht
+    for (const w of a.pts) {
+      const p = toXY(w.lat, w.lon);
+      const g = v.groundAt(w.lat, w.lon);
+      lot.push(p.x, y(w.ft), p.z, p.x, g * V3_VEX, p.z);
+      schild(`${w.n} ${w.ft}`, w.lat, w.lon, w.ft);
+    }
+  }
+  schild(`${EDJA_ALG.n} ${EDJA_ALG.ft}`, EDJA_ALG.lat, EDJA_ALG.lon, EDJA_ALG.ft);
+  if (lot.length) {
+    const g2 = new T.BufferGeometry();
+    g2.setAttribute('position', new T.Float32BufferAttribute(lot, 3));
+    parent.add(new T.LineSegments(g2, matLot));
+  }
+}
+
 function rebuildOverlays(T) {
   const v = view3d;
   disposeGroup(v.overlayGroup);
@@ -6244,13 +6335,14 @@ function rebuildOverlays(T) {
   v.asLabels = [];
   const sd = stepData(state.stepIdx);
   // Wolken-Beschriftungen neu setzen (stehen vorn in der Liste: haben Vorrang vor Ortsnamen)
-  for (const L of v.labels.filter((x) => x.cloud)) L.el.remove();
-  v.labels = v.labels.filter((x) => !x.cloud);
+  for (const L of v.labels.filter((x) => x.cloud || x.apr)) L.el.remove();
+  v.labels = v.labels.filter((x) => !x.cloud && !x.apr);
   // Wettererscheinungen: am Wetter-Schalter; Wolken: eigener Schalter in der 3D-Ansicht
   if (state.wxOn !== false && sd.wx) addWeather3d(T, sd, v.overlayGroup);
   if (state.wxOn !== false) addPrecip3d(T, sd, v.overlayGroup);
   if (state.cloudOn !== false) { addClouds3d(T, sd, v.overlayGroup); addCloudLines3d(T, sd, v.overlayGroup); }
   if (state.asOn !== false && state.airspacesAll) addAirspaces3d(T, v.overlayGroup);
+  addAnfluege3d(T, v.overlayGroup);   // Instrumentenanfluege Memmingen, nur in der Naehe
   v.ovKey = overlayKey();
 }
 
