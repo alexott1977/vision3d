@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'av3d-v2.2-2026-12-26';
+const CACHE_VERSION = 'av3d-v2.3-2026-12-27';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -41,14 +41,14 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Wetterdaten und Höhenmodell immer vom Server: die X-Section speichert sie selbst (IndexedDB).
+  // Wetterdaten und Höhenmodell immer vom Server: die Route-3D speichert sie selbst (IndexedDB).
   // Aus diesem Speicher käme sonst dauerhaft der alte Stand.
   if (url.origin === location.origin && /\/(data|dem)\//.test(url.pathname)) return;
   // Rücksprung der NOTAM-Anmeldung: trägt einen Einmal-Code in der Adresse, gehört in keinen Speicher
   if (url.pathname.endsWith('/notam-login.html')) return;
 
   if (req.mode === 'navigate') {
-    // Jede Seite unter ihrer eigenen Adresse ablegen: auch der X-Section-Rahmen ist eine Navigation
+    // Jede Seite unter ihrer eigenen Adresse ablegen: auch der Route-3D-Rahmen ist eine Navigation
     // und darf die Startseite im Speicher nicht überschreiben.
     const root = new URL('./', self.registration.scope).pathname;
     const isStart = url.pathname === root || url.pathname === root + 'index.html';

@@ -341,6 +341,9 @@
     html.light #chart, html.light .elev { background: #eef3fb; }
     html.light .safetybanner { background: #fff4df; color: #3d2400; border-color: #e8c88f; }
     html.light .safetybanner strong, html.light .safetybanner summary, html.light .sigitem .haz { color: #7a4300; }
+    html.light .sigitem { background: #fff8ec; border-color: #e8c88f; border-left-color: #c8780f; }
+    html.light .sigitem .raw { color: #2a1c00; }
+    html.light .sigitem .haz small { color: #7a4300; }
     html.light .stalewarn { background: #fdecec; color: #7a0b0b; }
     html.light #status.error { color: #b00020; }
     html.light .brand span { color: #0b4f9c; }
@@ -6372,8 +6375,12 @@ window.addEventListener('message', (e) => {
     document.documentElement.classList.toggle('light', !e.data.dark);
     document.documentElement.style.colorScheme = e.data.dark ? 'dark' : 'light';
     if (state.route && state.manifest) drawSection();
+  } else if (e.data.type === 'av3d-xs-reload-wx') {
+    // „Daten laden“ in der Berechnung: diese Seite neu aufbauen und dabei frische Daten vom
+    // Server holen (daten=1). Die Route steht im Gerätespeicher und wird dabei wiederhergestellt.
+    location.replace(`${location.pathname}?neu=${Date.now()}&daten=1`);
   } else if (e.data.type === 'av3d-xs-set-view' && VIEW_TABS.some((t) => t.name === e.data.view)) {
-    // Die äußere App hat eine eigene Karte/Cross-Section/3D-Sicht-Leiste unter dem X-Section-
+    // Die äußere App hat eine eigene Karte/Cross-Section/3D-Sicht-Leiste unter dem Route-3D-
     // Reiter; ein Klick dort schaltet hier genauso um wie die Reiterleiste in dieser Seite selbst.
     setActiveView(e.data.view);
   }
@@ -8812,7 +8819,7 @@ function setActiveView(name) {
     checkNet();
   });
   // Läuft diese Seite in der App eingebettet, bekommt deren eigene Karte/Cross-Section/
-  // 3D-Sicht-Leiste unter dem X-Section-Reiter mit, welche Ansicht hier gerade aktiv ist.
+  // 3D-Sicht-Leiste unter dem Route-3D-Reiter mit, welche Ansicht hier gerade aktiv ist.
   try { window.parent.postMessage({ type: 'av3d-xs-view', view: name }, '*'); } catch (e) {}
 }
 function initViewTabs() {
