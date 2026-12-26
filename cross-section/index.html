@@ -1885,6 +1885,7 @@ function showTokens(tokens) {
   el.route.value = tokens.join(' ');
   if (tokens.length >= 2) { runRoute(); return; }
   state.route = null;
+  try { localStorage.removeItem('querschnitt.routeInfo'); } catch (e) {}
   state.flyS = null;   // sonst liegt der Positionspunkt der alten Route über dem nächsten Startplatz
   if (state.posMarker) { state.posMarker.remove(); state.posMarker = null; }
   if (!tokens.length) state.gaforSegment = [];
@@ -1896,6 +1897,21 @@ function showTokens(tokens) {
   if (ll) drawDraftPoint(ll.lat, ll.lon);
   if (state.airLayer) drawAirports();
   drawNavaids();
+}
+
+// Strecke und Wegpunkte für die umgebende App ablegen. Gleiche Herkunft, also derselbe
+// Gerätespeicher; die App bekommt zusätzlich ein storage-Ereignis und kann sofort nachziehen.
+function meldeRoute() {
+  try {
+    const r = state.route;
+    if (!r || !(r.length > 0)) { localStorage.removeItem('querschnitt.routeInfo'); return; }
+    localStorage.setItem('querschnitt.routeInfo', JSON.stringify({
+      km: Math.round(r.length * 10) / 10,
+      codes: r.codes,
+      wps: r.waypoints.map((w) => ({ code: w.code, s: Math.round(w.s * 10) / 10 })),
+      zeit: Date.now(),
+    }));
+  } catch (e) { /* Speicher voll oder gesperrt: dann eben ohne */ }
 }
 
 function runRoute() {
@@ -1910,6 +1926,7 @@ function runRoute() {
     showAirspaceInfo(null);
     state.stepCache.clear();
     localStorage.setItem('querschnitt.route', el.route.value);
+    meldeRoute();
     updateRouteUi();
     renderChips();
     drawRouteOnMap();
