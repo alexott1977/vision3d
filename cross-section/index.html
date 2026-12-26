@@ -97,7 +97,10 @@
     .wxneed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; }
     .wxneed[hidden] { display: none; }
     .wxneed span { flex: 1 1 180px; } .wxneed button { min-height: 44px; }
-    body.nowx:not(.noroute) #viewXs > :not(.wxneed), body.nowx:not(.noroute) #view3dSection > :not(.wxneed) { display: none; }
+    body.nowx:not(.noroute) #viewXs > :not(.wxneed) { display: none; }
+    /* Außerhalb des Modellgebiets bleibt der Querschnitt leer – der braucht Wetter. Die 3D-Sicht
+       zeigt dort Gelände, Lufträume und Verfahren und wird deshalb nicht mit ausgeblendet. */
+    body.nowx:not(.noroute):not(.ausgebiet) #view3dSection > :not(.wxneed) { display: none; }
     .chipx:hover { background: #b23b3b; border-color: #d66; }
     .apsug { margin: -4px 4px 10px; background: #121d38; border: 1px solid #3f5590; border-radius: 10px; max-height: 260px; overflow-y: auto; }
     .apsug button { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid #22304f; border-radius: 0; padding: 9px 11px; color: #e7eefb; font-size: 13px; cursor: pointer; }
@@ -668,6 +671,7 @@
       <div class="checks">
         <label><input id="flyCloud" type="checkbox"> Wolken</label>
         <label><input id="flyAs" type="checkbox"> Lufträume</label>
+        <label title="Veröffentlichte Instrumentenverfahren, soweit eingebaut. Zur Lagebeurteilung, nicht zur Navigation."><input id="flyIfr" type="checkbox"> IFR-Verfahren</label>
         <label><input id="flyPlaces" type="checkbox" checked> Orte &amp; Plätze</label>
         <label><input id="flyMap" type="checkbox"> Karte/Straßen (online)</label>
         <label title="Mit GPS, Simulation und beim Abspielen: Name, Klasse und Frequenz des nächsten Luftraums"><input id="asWarnOn" type="checkbox"> Luftraumwarnung 2 min vorher</label>
@@ -1249,6 +1253,9 @@ async function ausKachel(key) {
 // sonst würde für jede Strecke der ganze Streifen nachgeladen.
 function kachelImPaket(x, y) {
   if (!state.manifest) return false;
+  // Weder Höhenmodell-Paket noch Datenpaket im Speicher: dann deckt innerhalb des Gebiets nichts
+  // das Gelände ab, und es wird auch dort nachgeladen. Sonst bliebe die 3D-Sicht flach.
+  if (!DEM && !hasWx()) return false;
   const b = dataBounds();
   const n = 2 ** AUS_Z, lonA = (x / n) * 360 - 180, lonB = ((x + 1) / n) * 360 - 180;
   const lat = (yy) => (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * yy) / n)));
@@ -2143,6 +2150,9 @@ function updateRouteUi() {
   document.getElementById('sdSave').hidden = !state.route;
   const net = state.net, plan = !!state.route && planning(), opening = net.boot && net.scope === netScope();
   document.body.classList.toggle('nowx', !wxHier());
+  // Die Strecke verlässt das Modellgebiet: dort ist kein Wetter zu holen, also auch kein Grund,
+  // die 3D-Sicht hinter „Wetter laden“ zu verstecken.
+  document.body.classList.toggle('ausgebiet', !!(state.route && state.manifest && !routeImWx()));
   const lock = routeLocked();
   document.body.classList.toggle('locked', lock);
   document.getElementById('drawClear').hidden = !state.drawMode && !lock;
@@ -2837,24 +2847,40 @@ function nearestPressureStep(m, h) {
   return ps.reduce((best, x) => (Math.abs(x - h) < Math.abs(best - h) ? x : best), ps[0]);
 }
 
-function stepData(stepIdx) {
-  let sd = state.stepCache.get(stepIdx);
-  if (sd) return sd;
-  const m = state.manifest;
-  const step = m.steps_h[stepIdx];
-  const pstep = nearestPressureStep(m, step);
-  const samples = state.route.samples;
-  const N = samples.length;
-  const gC = m.grids.coarse, gF = m.grids.fine;
-
-  // Gelände auf der Strecke: hochauflösender Streifen, sonst Höhenmodell
-  const terrain = Float64Array.from(samples, (p) => {
+// Gelände auf der Strecke: hochauflösender Streifen, sonst Höhenmodell
+function gelaendeAufStrecke(samples) {
+  return Float64Array.from(samples, (p) => {
     if (hiresValid()) {
       const h = hiresAt(p.s, 0);
       if (Number.isFinite(h)) return h;
     }
     return terrainAt(p.lat, p.lon);
   });
+}
+
+function stepData(stepIdx) {
+  let sd = state.stepCache.get(stepIdx);
+  if (sd) return sd;
+  const m = state.manifest;
+  // Ohne Wetter für diese Strecke bleibt das Gelände: die Wetterfelder des Pakets gelten hier
+  // nicht, sampleGrid würde außerhalb nur den Randwert wiederholen. Die Zeichenfunktionen für
+  // Wetter sind über wxHier() abgeschaltet; Kamera, Höhenprofil und Geländewarnung brauchen
+  // aber weiterhin sd.terrain, deshalb dieser abgespeckte Satz.
+  if (!wxHier()) {
+    const terrain = gelaendeAufStrecke(state.route.samples);
+    sd = { step: 0, pstep: 0, N: terrain.length, terrain, vals: null, gh: null, zero: null,
+      hang: null, soar: null, wx: null, layers: null, rain: null, clc: null, ceil: null,
+      cloudSrc: null, hg: null, ohneWx: true, valCache: new Map() };
+    state.stepCache.set(stepIdx, sd);
+    return sd;
+  }
+  const step = m.steps_h[stepIdx];
+  const pstep = nearestPressureStep(m, step);
+  const samples = state.route.samples;
+  const N = samples.length;
+  const gC = m.grids.coarse, gF = m.grids.fine;
+
+  const terrain = gelaendeAufStrecke(samples);
 
   const vals = {};
   for (const v of ['U', 'V', 'T', 'RH']) {
@@ -5804,6 +5830,10 @@ function routeHeading(s) {
 // Fahrt/Kurs/Höhe kommen im Flugmodus aus den Gerätesensoren (GPS); die Querneigung aus dem Lagesensor.
 // Kurs für Blick und Anzeige: im Flug der GPS-Kurs über Grund (der Kompass spinnt im Cockpit gern), sonst der Kompass
 function svHeading(useGps) {
+  // Ohne GPS und ohne Simulation folgt der Blick der Strecke: der Gerätekompass zeigt dann dorthin,
+  // wo das Gerät gerade liegt, und das hat mit der geplanten Strecke nichts zu tun. Die Kamera
+  // nimmt dafür die Streckentangente, siehe update3d.
+  if (!useGps && !state.sim.on) return null;
   if (useGps && !state.sim.on && Number.isFinite(state.pos.heading) && state.pos.speed > 5) return { deg: state.pos.heading, src: 'GPS' };
   if (state.tilt.active && Number.isFinite(state.tilt.heading)) return { deg: state.tilt.heading, src: state.sim.on ? 'SIM' : 'MAG' };
   if (useGps && Number.isFinite(state.pos.heading) && state.pos.speed > 5) return { deg: state.pos.heading, src: state.sim.on ? 'SIM' : 'GPS' };
@@ -5901,7 +5931,8 @@ function overlayKey() {
   const as = state.asOn !== false && state.airspacesAll ? `as${state.airspacesAll.length}` : '-';
   const wx = state.wxOn !== false ? 'wx' : '-';
   const cl = state.cloudOn !== false ? 'cl' : '-';
-  return `${state.stepIdx}|${as}|${wx}|${cl}`;
+  const ifr = state.ifrOn !== false ? 'ifr' : '-';
+  return `${state.stepIdx}|${as}|${wx}|${cl}|${ifr}`;
 }
 
 // Band entlang der Strecke: je Abschnitt Unter- und Oberkante an beiden Enden (m MSL)
@@ -6546,13 +6577,22 @@ function addPrecip3d(T, sd, parent) {
    Keine Navigationsgrundlage: dafuer gelten die Anflugkarten des Luftfahrthandbuchs. */
 const EDJA_LL = { lat: 47.988822, lon: 10.239483 };
 const EDJA_NAH_KM = 30;          // nur zeichnen, wenn die Strecke so nah an Memmingen vorbeifuehrt
+/* Art des Verfahrens: bestimmt Farbe und Strichlänge. ils und rnp sind die beiden Anflüge,
+   sid und star sind vorgesehen, aber noch nicht gezeichnet — dafür fehlen mir die Reihenfolgen
+   der Punkte und ihre Höhen aus den Karten; die Koordinatentabellen allein geben sie nicht her. */
+const APR_ART = {
+  ils:  { farbe: 0xff1f8f, strich: 0.9,  lueck: 0.35, rohr: 0.13, name: 'ILS' },
+  rnp:  { farbe: 0xff8ad8, strich: 0.55, lueck: 0.45, rohr: 0.11, name: 'RNP' },
+  sid:  { farbe: 0x7cf2a8, strich: 1.2,  lueck: 0.5,  rohr: 0.10, name: 'SID' },
+  star: { farbe: 0xffd166, strich: 1.2,  lueck: 0.5,  rohr: 0.10, name: 'STAR' },
+};
 const EDJA_APR = [
-  { id: 'ILS RWY 24', pts: [
+  { id: 'ILS RWY 24', art: 'ils', pts: [
     { n: 'JA438', lat: 48.078428, lon: 10.466167, ft: 4000 },
     { n: 'JA240', lat: 48.060806, lon: 10.423985, ft: 4000 },
     { n: 'TUXNE', lat: 48.043829, lon: 10.381225, ft: 4000 },
     { n: 'RWY 24', lat: 47.993800, lon: 10.252020, ft: 2110 }] },
-  { id: 'RNP RWY 06', pts: [
+  { id: 'RNP RWY 06', art: 'rnp', pts: [
     { n: 'FIMPE', lat: 47.932711, lon: 10.098185, ft: 4000 },
     { n: '2 NM', lat: 47.965817, lon: 10.181552, ft: 2770 },
     { n: 'RWY 06', lat: 47.982795, lon: 10.224303, ft: 2129 }] },
@@ -6571,47 +6611,60 @@ function edjaNah() {
 }
 
 function addAnfluege3d(T, parent) {
-  if (!edjaNah()) return;
+  if (state.ifrOn === false || !edjaNah()) return;
   const v = view3d;
   const y = (ft) => (ft / FT_PER_M / 1000) * V3_VEX;
-  const matLinie = new T.LineBasicMaterial({ color: 0xff3fb5, transparent: true, opacity: 0.95 });
-  const matLot = new T.LineBasicMaterial({ color: 0xff3fb5, transparent: true, opacity: 0.35 });
   const lot = [];
-  const schild = (text, lat, lon, ft) => {
+  const schild = (text, lat, lon, ft, farbe) => {
     const el = document.createElement('div');
     el.className = 'v3lab apr';
     el.textContent = text;
+    if (farbe != null) el.style.color = `#${farbe.toString(16).padStart(6, '0')}`;
     v.labelBox.appendChild(el);
     const p = toXY(lat, lon);
     v.labels.unshift({ el, x: p.x, z: p.z, g: ft / FT_PER_M / 1000, apr: true });
   };
   for (const a of EDJA_APR) {
-    const pos = [];
+    const k = APR_ART[a.art] || APR_ART.ils;
+    // Zwischenpunkte auf den geraden Teilstücken: die Linie soll der Erdkrümmung der Projektion folgen
+    const punkte = [];
     for (let i = 0; i < a.pts.length - 1; i++) {
       const A = a.pts[i], B = a.pts[i + 1], N = 24;
       const letzte = i === a.pts.length - 2;
-      for (let k = 0; k <= (letzte ? N : N - 1); k++) {
-        const t = k / N;
-        const p = toXY(A.lat + (B.lat - A.lat) * t, A.lon + (B.lon - A.lon) * t);
-        pos.push(p.x, y(A.ft + (B.ft - A.ft) * t), p.z);
+      for (let j = 0; j <= (letzte ? N : N - 1); j++) {
+        const f = j / N;
+        const p = toXY(A.lat + (B.lat - A.lat) * f, A.lon + (B.lon - A.lon) * f);
+        punkte.push(new T.Vector3(p.x, y(A.ft + (B.ft - A.ft) * f), p.z));
       }
     }
+    if (punkte.length < 2) continue;
+    // Durchscheinendes Rohr: aus der Ferne sichtbar, wo eine Linie nur ein Haar breit wäre.
+    // WebGL kennt keine Linienbreite, deshalb echte Geometrie statt linewidth.
+    const kurve = new T.CatmullRomCurve3(punkte, false, 'centripetal', 0);
+    parent.add(new T.Mesh(
+      new T.TubeGeometry(kurve, Math.min(220, punkte.length * 2), k.rohr, 8, false),
+      new T.MeshBasicMaterial({ color: k.farbe, transparent: true, opacity: 0.22, depthWrite: false, side: T.DoubleSide })));
+    // Gestrichelte Mittellinie im Rohr: im Anflug bleibt die Achse ablesbar
+    const pos = [];
+    for (const p of punkte) pos.push(p.x, p.y, p.z);
     const geo = new T.BufferGeometry();
     geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-    parent.add(new T.Line(geo, matLinie));
-    // Senkrechtes Lot zum Boden: sonst laesst sich im Bild nicht sagen, wo der Punkt steht
-    for (const w of a.pts) {
+    const linie = new T.Line(geo, new T.LineDashedMaterial({ color: k.farbe, dashSize: k.strich, gapSize: k.lueck, transparent: true, opacity: 0.95 }));
+    linie.computeLineDistances();   // ohne das bleibt die Linie durchgezogen
+    parent.add(linie);
+    // Senkrechtes Lot zum Boden: sonst lässt sich im Bild nicht sagen, worüber der Punkt steht
+    a.pts.forEach((w, i) => {
       const p = toXY(w.lat, w.lon);
-      const g = v.groundAt(w.lat, w.lon);
-      lot.push(p.x, y(w.ft), p.z, p.x, g * V3_VEX, p.z);
-      schild(`${w.n} ${w.ft}`, w.lat, w.lon, w.ft);
-    }
+      lot.push(p.x, y(w.ft), p.z, p.x, v.groundAt(w.lat, w.lon) * V3_VEX, p.z);
+      // Nur am ersten Punkt steht, zu welchem Verfahren die Linie gehört
+      schild(i === 0 ? `${w.n} ${w.ft} · ${a.id}` : `${w.n} ${w.ft}`, w.lat, w.lon, w.ft, k.farbe);
+    });
   }
-  schild(`${EDJA_ALG.n} ${EDJA_ALG.ft}`, EDJA_ALG.lat, EDJA_ALG.lon, EDJA_ALG.ft);
+  schild(`${EDJA_ALG.n} ${EDJA_ALG.ft}`, EDJA_ALG.lat, EDJA_ALG.lon, EDJA_ALG.ft, APR_ART.ils.farbe);
   if (lot.length) {
     const g2 = new T.BufferGeometry();
     g2.setAttribute('position', new T.Float32BufferAttribute(lot, 3));
-    parent.add(new T.LineSegments(g2, matLot));
+    parent.add(new T.LineSegments(g2, new T.LineBasicMaterial({ color: APR_ART.ils.farbe, transparent: true, opacity: 0.3 })));
   }
 }
 
@@ -10064,6 +10117,17 @@ function init() {
   // Simulation (fs2ff): simulierte GPS-/Lagedaten aus MSFS statt echtem GPS/Lagesensor
   const flySimCb = document.getElementById('flySim');
   if (flySimCb) flySimCb.addEventListener('change', () => setSimMode(flySimCb.checked));
+  // IFR-Verfahren (Anflüge, später SID und STAR) in der 3D-Sicht
+  state.ifrOn = localStorage.getItem('querschnitt.ifrOn') !== '0';
+  const flyIfr = document.getElementById('flyIfr');
+  if (flyIfr) {
+    flyIfr.checked = state.ifrOn;
+    flyIfr.addEventListener('change', () => {
+      state.ifrOn = flyIfr.checked;
+      localStorage.setItem('querschnitt.ifrOn', state.ifrOn ? '1' : '0');
+      if (view3d.THREE) update3d();
+    });
+  }
   state.cloudOn = localStorage.getItem('querschnitt.cloudOn') !== '0';
   flyCloud.checked = state.cloudOn;
   flyCloud.addEventListener('change', () => {
