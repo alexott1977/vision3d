@@ -350,8 +350,11 @@
     .altrow .ad { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
     .altrow .af { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
     .altnote { color: var(--muted); font-size: 11.5px; padding: 6px 8px 0; }
-    .rpp-label { color: #ffd98a; font-weight: 600; font-size: 10.5px; }
-    .rpp-label.frei { color: #cbb089; font-weight: 500; }
+    /* Schilder sitzen auf weissem Grund. Pflichtmeldepunkte rot wie in der ICAO-Karte,
+       freiwillige dunkelgrau: beide auf Weiss lesbar und klar auseinanderzuhalten. */
+    .rpp-label { color: #c20000; font-weight: 700; font-size: 10.5px; }
+    .rpp-label.frei { color: #444; font-weight: 600; }
+    .rpp-ico { background: none; border: 0; }
     .legs .legsug { margin-top: 6px; }
       /* Hellmodus (von der App gesetzt): dunkle Flächen und helle Schrift umstellen */
     html.light button:not(.on):not([aria-pressed=true]):not(.routedone):not(.primary):not(.data-fresh):not(.data-stale):not(.fsbtn):not(.safetyclose):not(.helpclose):not(.legendtab):not(.vtab),
@@ -1148,11 +1151,28 @@ function terrainAt(lat, lon) {
    und Gipfel, die zwischen zwei Punkten liegen. Geladen wird beim Klick auf „Wetter" oder über „Gelände: …" in der
    Kopfzeile, gespeichert in IndexedDB (Kacheln: tiles.mapterhorn.com).
    hoch: Zoom 14, 3 m je Bildpunkt. mittel: Zoom 12, 13 m je Bildpunkt, ein Dreizehntel der Datenmenge.
-   Gemessen in fünf Alpen- und Vorlandgebieten gegen Zoom 14: Gipfel höchstens 24 m (hoch) und 37 m (mittel) zu niedrig. */
+   Gemessen in fünf Alpen- und Vorlandgebieten gegen Zoom 14: Gipfel höchstens 24 m (hoch) und 37 m (mittel) zu niedrig.
+
+   extra: dieselben Kacheln wie hoch, nur feiner ausgewertet — 4 statt 8 Bildpunkte je Feld, also Felder von
+   rund 13 m, abgetastet alle 10 m. Das kostet keinen einzigen Download mehr, wohl aber das Sechsfache an
+   Arbeitsspeicher: bei 239 km wären es über den vollen Streifen 273 MB statt 44, und daran stirbt ein Handy.
+   Deshalb reicht extra nur 2 km links und rechts statt 15; außerhalb gilt wieder das normale Höhenmodell.
+   Am 27.12.2026 an Säntis, Bernina, Zugspitze, Allgäu und Lechtal gegen die vollen 3 m nachgemessen:
+   Gipfel höchstens 15 m zu niedrig (hoch: 20 m), über die ganze Fläche höchstens 95 m (hoch: 135 m).
+
+   extra zeichnet das Gelände stellenweise bis 153 m tiefer als hoch. Das ist kein verlorenes Sicherheits-
+   polster: hoch verschmiert jeden Gipfel über sein ganzes 26-m-Feld und setzt Fels dorthin, wo keiner steht.
+   Gegen das echte Gelände gemessen liegt extra überall näher dran. */
 // Quelle: Mapterhorn, Lizenzen unter mapterhorn.com/attribution
-const TERR = { hoch: { z: 14, pool: 8, low: 25 }, mittel: { z: 12, pool: 2, low: 40 } };   // pool: Bildpunkte je Feld, low: so viel höher kann ein Gipfel sein (m)
-const terrName = (z) => (z === TERR.mittel.z ? 'mittel' : 'hoch');
-const HIRES_STEP_M = 25, HIRES_HALF_M = 15000, HIRES_TILE_PX = 512;
+// pool: Bildpunkte je Feld, muss 512 teilen — 10 m gehen deshalb nicht glatt auf, 4 Bildpunkte sind rund 13 m.
+// step: Rasterweite des Streifens (m), half: halbe Streifenbreite (m), low: so viel höher kann ein Gipfel sein (m).
+// step kleiner als das Feld zu wählen ist Absicht: sonst fällt ein Grat zwischen zwei Proben.
+const TERR = {
+  extra:  { z: 14, pool: 4, low: 15, step: 10, half: 2000,  feld: 'Felder von 10 m aus Daten von 13 m' },
+  hoch:   { z: 14, pool: 8, low: 25, step: 25, half: 15000, feld: 'Felder von 25 m' },
+  mittel: { z: 12, pool: 2, low: 40, step: 25, half: 15000, feld: 'Felder von 25 m' },
+};
+const HIRES_TILE_PX = 512;
 // Speicherschlüssel je Kachel: mit Zoom, damit alte Kacheln anderer Stufen nicht gelesen werden
 function tileDbKey(z, key) { return `hires${z}:${key}`; }
 const HIRES_TILE_MB = 0.11, HIRES_ASK_MB = 5; // gemessen auf EDMG–LIPB: im Mittel 115 KB je Kachel, in beiden Stufen gleich
@@ -1160,11 +1180,12 @@ const HIRES_TILE_URL = 'https://tiles.mapterhorn.com';
 let HIRES = null; // {sig, z, nA, nX, data: Float32Array}, Zeile = Strecke (s), Spalte = Querversatz
 const hiresTileCache = new Map(); // Kachel-Schlüssel -> Höhen (Float32Array), begrenzt auf 40 Kacheln
 
-function routeSig(route, z) {
-  const a = route.samples[0], b = route.samples[route.samples.length - 1];
-  return [a.lat.toFixed(5), a.lon.toFixed(5), b.lat.toFixed(5), b.lon.toFixed(5), route.length.toFixed(2), `z${z}`, `h${HIRES_HALF_M}`].join('|');
+function routeSig(route, q) {
+  const a = route.samples[0], b = route.samples[route.samples.length - 1], t = TERR[q];
+  return [a.lat.toFixed(5), a.lon.toFixed(5), b.lat.toFixed(5), b.lon.toFixed(5), route.length.toFixed(2),
+    `z${t.z}`, `p${t.pool}`, `s${t.step}`, `h${t.half}`].join('|');
 }
-function hiresValid() { return !!(HIRES && state.route && HIRES.sig === routeSig(state.route, HIRES.z)); }
+function hiresValid() { return !!(HIRES && HIRES.q && state.route && HIRES.sig === routeSig(state.route, HIRES.q)); }
 
 // Streifen-Zeile bei Bogenlänge s (km): Position und Querrichtung (östlich/nördlich, pro km)
 function rowFrame(s) {
@@ -1186,8 +1207,9 @@ function tileXY(lat, lon, z) {
   const x = Math.floor(xf), y = Math.floor(yf);
   return { x, y, fx: xf - x, fy: yf - y };
 }
-function hiresDims() {
-  return { nA: Math.floor(state.route.length * 1000 / HIRES_STEP_M) + 1, nX: Math.floor(2 * HIRES_HALF_M / HIRES_STEP_M) + 1 };
+function hiresDims(q) {
+  const t = TERR[q];
+  return { nA: Math.floor(state.route.length * 1000 / t.step) + 1, nX: Math.floor(2 * t.half / t.step) + 1 };
 }
 
 async function fetchHiresTile(z, key, signal) {
@@ -1199,7 +1221,7 @@ async function fetchHiresTile(z, key, signal) {
 
 // Kachel aus dem Speicher lesen: je Feld aus pool x pool Bildpunkten die größte Höhe (Terrarium-Kodierung); begrenzt zwischengespeichert
 async function decodeHiresTile(q, key) {
-  const { z, pool } = TERR[q], id = `${z}/${key}`;
+  const { z, pool } = TERR[q], id = `${z}/${pool}/${key}`;
   if (hiresTileCache.has(id)) {
     const v = hiresTileCache.get(id);
     hiresTileCache.delete(id);
@@ -1229,10 +1251,15 @@ async function decodeHiresTile(q, key) {
   return v;
 }
 
-// Streifen lesen: s in km entlang der Strecke, dKm Querversatz (±5 km)
+// Streifen lesen: s in km entlang der Strecke, dKm Querversatz. Maße aus dem Streifen selbst,
+// denn jede Stufe hat ihre eigene Breite. Außerhalb NaN, damit der Aufrufer auf das Höhenmodell
+// zurückfällt, statt den Randwert quer übers Land zu ziehen — bei extra wären das 13 km Fels,
+// die es nicht gibt.
 function hiresAt(sKm, dKm) {
-  const row = clamp(Math.round((sKm * 1000) / HIRES_STEP_M), 0, HIRES.nA - 1);
-  const col = clamp(Math.round((dKm * 1000 + HIRES_HALF_M) / HIRES_STEP_M), 0, HIRES.nX - 1);
+  const step = HIRES.step, half = HIRES.half;
+  if (!(Math.abs(dKm) * 1000 <= half)) return NaN;
+  const row = clamp(Math.round((sKm * 1000) / step), 0, HIRES.nA - 1);
+  const col = clamp(Math.round((dKm * 1000 + half) / step), 0, HIRES.nX - 1);
   return HIRES.data[row * HIRES.nX + col];
 }
 
@@ -1364,9 +1391,10 @@ async function ausGelaendeHolen() {
 function showTerr() {
   const b = document.getElementById('terrBtn');
   if (!b) return;
-  const q = hiresValid() ? terrName(HIRES.z) : 'grob';
+  const q = hiresValid() ? HIRES.q : 'grob';
   b.textContent = `Gelände: ${q}`;
-  b.title = q === 'grob' ? 'Normales Höhenmodell, Punkte alle 110 bis 280 m. Antippen für genaueres Gelände.' : `Felder von 25 m, einzelne Gipfel können bis ${TERR[q].low} m höher sein. Antippen zum Ändern.`;
+  b.title = q === 'grob' ? 'Normales Höhenmodell, Punkte alle 110 bis 280 m. Antippen für genaueres Gelände.'
+    : `${TERR[q].feld}, ${TERR[q].half / 1000} km links und rechts; einzelne Gipfel können bis ${TERR[q].low} m höher sein. Antippen zum Ändern.`;
 }
 let terrBusy = false;
 // ask: auf jeden Fall fragen (Antippen der Kopfzeile), sonst nur bei größeren Downloads
@@ -1376,35 +1404,42 @@ async function buildHires(ask = false) {
   try { await buildHiresNow(ask); } finally { terrBusy = false; showTerr(); }
 }
 async function buildHiresNow(ask) {
-  const { nA, nX } = hiresDims();
   const total = state.route.length, route = state.route;
-  // 1. Kacheln, die der Streifen braucht: feine Stufe zählen, die gröbere ergibt sich daraus
-  const fine = new Set();
-  for (let i = 0; i < nA; i++) {
-    const f = rowFrame(Math.min(total, (i * HIRES_STEP_M) / 1000));
-    for (let k = 0; k < nX; k++) {
-      const p = hiresPoint(f, ((k * HIRES_STEP_M) - HIRES_HALF_M) / 1000);
-      const t = tileXY(p.lat, p.lon, TERR.hoch.z);
-      fine.add(`${t.x}/${t.y}`);
+  // 1. Kacheln je Stufe. Jede Stufe hat ihre eigene Streifenbreite und Rasterweite, deshalb je eine
+  //    eigene Runde: extra deckt nur den schmalen Korridor ab und braucht damit weit weniger Kacheln.
+  //    extra und hoch lesen dieselben Kacheln von Zoom 14, extra also nie eine, die hoch nicht auch holt.
+  const kacheln = (st) => {
+    const d = TERR[st], { nA, nX } = hiresDims(st), set = new Set();
+    for (let i = 0; i < nA; i++) {
+      const f = rowFrame(Math.min(total, (i * d.step) / 1000));
+      for (let k = 0; k < nX; k++) {
+        const p = hiresPoint(f, ((k * d.step) - d.half) / 1000);
+        const c = tileXY(p.lat, p.lon, d.z);
+        set.add(`${c.x}/${c.y}`);
+      }
     }
-  }
-  const lists = { hoch: [...fine], mittel: [...new Set([...fine].map((k) => k.split('/').map((v) => v >> (TERR.hoch.z - TERR.mittel.z)).join('/')))] };
+    return [...set];
+  };
+  const lists = { extra: kacheln('extra'), hoch: kacheln('hoch'), mittel: kacheln('mittel') };
   const stored = await kvKeys().catch(() => new Set());
   const open = {}, mb = {};
   for (const n in lists) { open[n] = lists[n].filter((k) => !stored.has(tileDbKey(TERR[n].z, k))); mb[n] = open[n].length * HIRES_TILE_MB; }
   const pref = localStorage.getItem('querschnitt.gelaende');
   // Kacheln ohne Daten werden nie gespeichert; wegen weniger davon nicht bei jedem Neuladen fragen
-  let q = mb.hoch < HIRES_ASK_MB ? 'hoch' : pref === 'mittel' && mb.mittel < HIRES_ASK_MB ? 'mittel' : null;
+  let q = mb.hoch < HIRES_ASK_MB ? (pref && mb[pref] < HIRES_ASK_MB ? pref : 'hoch')
+    : pref && mb[pref] < HIRES_ASK_MB ? pref : null;
   if (ask || !q) {
     const size = (n) => (!open[n].length ? 'schon gespeichert' : `rund ${fmtInt(mb[n] < 1 ? 1 : mb[n] < 100 ? Math.round(mb[n]) : Math.round(mb[n] / 10) * 10)} MB`);
     const net = navigator.connection || {}, first = pref || (net.type === 'cellular' || net.saveData ? 'mittel' : 'hoch');
-    q = await askChoice(`Genaueres Gelände für diese Strecke laden, 15 km links und rechts? Jetzt gilt: ${hiresValid() ? terrName(HIRES.z) : 'grob'}. Geladenes bleibt auf dem Gerät.`, [
-      { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', für WLAN' : ''}. Gipfel auf ${TERR.hoch.low} m genau`, primary: first === 'hoch' },
-      { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' }], 'Nicht jetzt');
+    q = await askChoice(`Genaueres Gelände für diese Strecke laden? Jetzt gilt: ${hiresValid() ? HIRES.q : 'grob'}. Geladenes bleibt auf dem Gerät.`, [
+      { value: 'extra', label: 'Extra fein', hint: `${size('extra')}. Felder von 10 m, aber nur 2 km links und rechts — daneben wieder das Höhenmodell`, primary: first === 'extra' },
+      { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', für WLAN' : ''}. Felder von 25 m, 15 km links und rechts. Gipfel auf ${TERR.hoch.low} m genau`, primary: first === 'hoch' },
+      { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Felder von 25 m, 15 km. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' }], 'Nicht jetzt');
     if (!q) { if (!hiresValid()) setStatus('Genaueres Gelände nicht geladen. Es gilt das normale Höhenmodell.'); return; }
     localStorage.setItem('querschnitt.gelaende', q);
   }
-  const { z, pool } = TERR[q], list = open[q], sig = routeSig(route, z);
+  const { z, pool, step, half } = TERR[q], list = open[q], sig = routeSig(route, q);
+  const { nA, nX } = hiresDims(q);
   if (list.length) {
     const ctl = loadAbort = new AbortController(), all = list.length * HIRES_TILE_MB;
     const show = (n) => loadBar(`Gelände laden (${q}): ${Math.floor((100 * n) / list.length)} % (${fmtNum(n * HIRES_TILE_MB, 0)} von rund ${fmtNum(Math.max(1, all), 0)} MB)`, (100 * n) / list.length);
@@ -1420,7 +1455,7 @@ async function buildHiresNow(ask) {
     } catch (e) {
       const stop = ctl.signal.aborted;
       ctl.abort();   // die anderen Downloads nicht im Hintergrund weiterlaufen lassen
-      const rest = hiresValid() ? `Es gilt weiter: ${terrName(HIRES.z)}.` : 'Es gilt das normale Höhenmodell.';
+      const rest = hiresValid() ? `Es gilt weiter: ${HIRES.q}.` : 'Es gilt das normale Höhenmodell.';
       setStatus(`${stop ? 'Gelände abgebrochen' : 'Gelände ließ sich nicht laden, keine Verbindung'}. Schon Geladenes bleibt gespeichert. ${rest}`, !stop);
       return;
     } finally { loadAbort = null; loadBar(null); }
@@ -1430,11 +1465,11 @@ async function buildHiresNow(ask) {
   // 2. Höhen je Feld des Streifens
   const data = new Float32Array(nA * nX).fill(NaN), n = HIRES_TILE_PX / pool, used = new Set(), empty = new Set();
   for (let i = 0; i < nA; i++) {
-    const f = rowFrame(Math.min(total, (i * HIRES_STEP_M) / 1000));
+    const f = rowFrame(Math.min(total, (i * step) / 1000));
     const pts = [];
     const rowTiles = new Map();
     for (let k = 0; k < nX; k++) {
-      const p = hiresPoint(f, ((k * HIRES_STEP_M) - HIRES_HALF_M) / 1000);
+      const p = hiresPoint(f, ((k * step) - half) / 1000);
       const t = tileXY(p.lat, p.lon, z);
       const key = `${t.x}/${t.y}`;
       pts.push({ key, t });
@@ -1449,12 +1484,12 @@ async function buildHiresNow(ask) {
     }
   }
   if (!used.size) throw new Error('Für diese Strecke gibt es keine genaueren Geländedaten.');
-  HIRES = { sig, z, nA, nX, data };
-  await kvSet('hires', { sig, z, nA, nX, buffer: data.buffer });
+  HIRES = { sig, q, z, step, half, nA, nX, data };
+  await kvSet('hires', { sig, q, z, step, half, nA, nX, buffer: data.buffer });
   hiresTileCache.clear();
   state.stepCache.clear();
   if (typeof view3d !== 'undefined') view3d.routeRef = null;
-  setStatus(`Gelände geladen: ${q}${empty.size ? `, ${empty.size} Kacheln ohne Daten (dort Höhenmodell)` : ''}. Einzelne Gipfel können bis ${TERR[q].low} m höher sein.`);
+  setStatus(`Gelände geladen: ${q}${empty.size ? `, ${empty.size} Kacheln ohne Daten (dort Höhenmodell)` : ''}. ${TERR[q].feld}, ${TERR[q].half / 1000} km links und rechts. Einzelne Gipfel können bis ${TERR[q].low} m höher sein.`);
   drawSection();
   if (typeof update3d === 'function') update3d();
 }
@@ -1480,7 +1515,9 @@ async function purgeOldHiresTiles() {
 async function loadHiresCache() {
   purgeOldHiresTiles().catch((e) => console.warn('Alte Kacheln:', e.message));
   const e = await kvGet('hires').catch(() => null);
-  HIRES = e ? { sig: e.sig, z: e.z || TERR.hoch.z, nA: e.nA, nX: e.nX, data: new Float32Array(e.buffer) } : null;
+  // Ältere Streifen kennen weder Stufe noch Maße; die galten immer für 25 m und 15 km.
+  HIRES = e ? { sig: e.sig, q: e.q || (e.z === TERR.mittel.z ? 'mittel' : 'hoch'), z: e.z || TERR.hoch.z,
+    step: e.step || 25, half: e.half || 15000, nA: e.nA, nX: e.nX, data: new Float32Array(e.buffer) } : null;
   showTerr();
 }
 
@@ -3998,6 +4035,25 @@ function meldeToken(p) {
   ptNames[tok] = cleanName(`${p.ap} ${p.n}`);
   return tok;
 }
+/* Kartensymbol wie in der ICAO-Karte: Pflichtmeldepunkt gefülltes Dreieck, freiwilliger offenes.
+   Als divIcon und nicht als Kreis auf der Zeichenfläche, weil ein Dreieck sonst bei jedem Zoom
+   neu zu rechnen wäre. Das weiße Dreieck darunter ist ein Saum: so bleibt das Zeichen auch über
+   dunklem Wald und über Fels zu sehen. Größe passend zur Schrift der Beschriftung daneben. */
+const RPP_ICO = {};
+function rppIcon(pflicht) {
+  const k = pflicht ? 'p' : 'f';
+  if (!RPP_ICO[k]) {
+    const fl = pflicht ? '#1b1b1b' : 'none', d = 'M6 1.3L10.7 9.7H1.3Z';
+    RPP_ICO[k] = L.divIcon({
+      className: 'rpp-ico', iconSize: [12, 11], iconAnchor: [6, 5.5],
+      html: `<svg width="12" height="11" viewBox="0 0 12 11" aria-hidden="true">`
+        + `<path d="${d}" fill="${fl}" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/>`
+        + `<path d="${d}" fill="${fl}" stroke="#1b1b1b" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
+    });
+  }
+  return RPP_ICO[k];
+}
+
 function drawMeldePkte() {
   if (!state.map) return;
   if (!state.rppLayer) state.rppLayer = L.layerGroup().addTo(state.map);
@@ -4010,9 +4066,8 @@ function drawMeldePkte() {
   state.rppShown = liste;
   for (const p of liste) {
     // Pflichtmeldepunkt gefüllt, freiwilliger offen — so steht es auch in der Karte
-    L.circleMarker([p.lat, p.lon], {
-      renderer: state.pointRenderer, radius: 4.5, color: '#ffd98a', weight: 2,
-      fillColor: p.p ? '#ffd98a' : '#141d33', fillOpacity: 1, interactive: false,
+    L.marker([p.lat, p.lon], {
+      icon: rppIcon(p.p), interactive: false, keyboard: false, zIndexOffset: 50,
     }).bindTooltip(escHtml(p.n), {
       permanent: true, direction: 'right', className: `rpp-label${p.p ? '' : ' frei'}`, offset: [8, 0],
     }).addTo(state.rppLayer);
@@ -5431,7 +5486,7 @@ function buildTerrain(T) {
       // Innerhalb von 3 km: hochauflösender Streifen (gleicher Querversatz wie oben), sonst Höhenmodell
       // hiresAt klemmt außerhalb der Strecke auf die Randreihe: dann stünde hinter dem Ziel
       // dasselbe Gelände noch einmal. Außerhalb deshalb das Höhenmodell nehmen.
-      const hh = hiresValid() && s >= 0 && s <= total && Math.abs(d) <= HIRES_HALF_M / 1000
+      const hh = hiresValid() && s >= 0 && s <= total && Math.abs(d) <= HIRES.half / 1000
         ? hiresAt(s, d) : NaN;
       const h = Number.isFinite(hh) ? hh : terrainAt(lat, lon);
       const m = Number.isFinite(h) ? h : 0;
@@ -5502,7 +5557,7 @@ function buildTerrain(T) {
       const ex = p.x - v.xz[best].x, ez = p.z - v.xz[best].z;
       const along = ex * tx + ez * tz; // km
       const across = -ex * tz + ez * tx; // km, Vorzeichen wie in buildTerrain
-      if (Math.abs(across) <= HIRES_HALF_M / 1000) h = hiresAt(state.route.samples[best].s + along, across);
+      if (hiresValid() && Math.abs(across) <= HIRES.half / 1000) h = hiresAt(state.route.samples[best].s + along, across);
     }
     if (!Number.isFinite(h)) h = terrainAt(lat, lon);
     return Number.isFinite(h) ? h / 1000 : 0;
