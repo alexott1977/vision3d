@@ -6596,28 +6596,84 @@ const EDJA_NAH_KM = 30;          // nur zeichnen, wenn die Strecke so nah an Mem
    sid und star sind vorgesehen, aber noch nicht gezeichnet — dafür fehlen mir die Reihenfolgen
    der Punkte und ihre Höhen aus den Karten; die Koordinatentabellen allein geben sie nicht her. */
 const APR_ART = {
-  ils:  { farbe: 0xff1f8f, strich: 0.9,  lueck: 0.35, rohr: 0.13, name: 'ILS' },
-  rnp:  { farbe: 0xff8ad8, strich: 0.55, lueck: 0.45, rohr: 0.11, name: 'RNP' },
-  sid:  { farbe: 0x7cf2a8, strich: 1.2,  lueck: 0.5,  rohr: 0.10, name: 'SID' },
-  star: { farbe: 0xffd166, strich: 1.2,  lueck: 0.5,  rohr: 0.10, name: 'STAR' },
+  ils:   { farbe: 0xff1f8f, strich: 0.9,  lueck: 0.35, rohr: 0.13, name: 'ILS' },
+  rnp:   { farbe: 0xff8ad8, strich: 0.55, lueck: 0.45, rohr: 0.11, name: 'RNP' },
+  trans: { farbe: 0xb57aff, strich: 1.1,  lueck: 0.55, rohr: 0.10, name: 'Übergang' },
+  miss:  { farbe: 0xff7a3d, strich: 1.6,  lueck: 0.7,  rohr: 0.10, name: 'Fehlanflug' },
+  hold:  { farbe: 0x66e0c8, strich: 0.45, lueck: 0.3,  rohr: 0.08, name: 'Warteverfahren' },
+  sid:   { farbe: 0x7cf2a8, strich: 1.2,  lueck: 0.5,  rohr: 0.10, name: 'SID' },
+  star:  { farbe: 0xffd166, strich: 1.2,  lueck: 0.5,  rohr: 0.10, name: 'STAR' },
 };
+/* Memmingen EDJA, RNP RWY 06. Quelle: Luftfahrthandbuch Deutschland, AD 2 EDJA 4-6-2 vom
+   04 NOV 2021 (AMDT 11/21), „Instrument Approach Procedure · Tabular Description · RNP“,
+   DFS Deutsche Flugsicherung. Reihenfolge, Koordinaten und Höhen stehen genau so im Blatt.
+
+   Gegenprobe gerechnet: alle sechs Schenkel treffen die dort veröffentlichten rechtweisenden
+   Kurse auf 0,09 Grad und die Entfernungen auf 0,04 NM.
+
+   A6000+ heißt „6000 ft oder höher“, nicht „6000 ft“. Deshalb steht hier überall das
+   Pluszeichen: das ist eine Mindesthöhe, und wer sie als Sollhöhe liest, sinkt zu früh.
+
+   Aus den Verfahrensbemerkungen des Blattes: nicht zu verwenden, solange der
+   Nachtluftfahrtschießplatz (NLFS) aktiv ist.
+
+   Der Punkt heißt FIMPE. OpenNav führt ihn nicht und hat 16 m daneben ein ERTUL; ich hatte
+   daraus geschlossen, FIMPE gebe es nicht. Das war falsch — die Liste ist lückenhaft, es
+   fehlen dort ebenso TUXNE, JA240 und JA062. Das Blatt ist die Quelle, nicht die Liste. */
 const EDJA_APR = [
   { id: 'ILS RWY 24', art: 'ils', pts: [
     { n: 'JA438', lat: 48.078428, lon: 10.466167, ft: 4000 },
     { n: 'JA240', lat: 48.060806, lon: 10.423985, ft: 4000 },
     { n: 'TUXNE', lat: 48.043829, lon: 10.381225, ft: 4000 },
     { n: 'RWY 24', lat: 47.993800, lon: 10.252020, ft: 2110 }] },
+  // Endanflug ab JA430. Die 2114 ft am Aufsetzpunkt sind Platzhöhe 2064 plus die
+  // veröffentlichten 50 ft Schwellenüberflughöhe; der Strich FIMPE→RW06 ist damit die
+  // veröffentlichte 3,0-Grad-Bahn (nachgerechnet 3,01 Grad).
   { id: 'RNP RWY 06', art: 'rnp', pts: [
-    { n: 'JA430', lat: 47.899472, lon: 10.015436, ft: 4500 },
-    { n: 'ERTUL', lat: 47.933478, lon: 10.100478, ft: 4000 },
-    { n: '2 NM', lat: 47.965817, lon: 10.181552, ft: 2770 },
-    { n: 'RWY 06', lat: 47.982795, lon: 10.224303, ft: 2129 }] },
+    { n: 'JA430', lat: 47.899472, lon: 10.015436, ft: 4000, txt: '4000+' },
+    { n: 'FIMPE', lat: 47.933400, lon: 10.100306, ft: 4000, txt: '4000+' },
+    { n: 'RW06', lat: 47.983306, lon: 10.225636, ft: 2114, txt: '−3,0° · TCH 50 ft' }] },
+  { id: 'RNP 06 ab ALG', art: 'trans', pts: [
+    { n: 'ALG', lat: 47.997381, lon: 10.262189, ft: 6000, txt: '6000+' },
+    { n: 'JA555', lat: 47.847669, lon: 10.176178, ft: 6000, txt: '6000+' },
+    { n: 'JA450', lat: 47.813728, lon: 10.091231, ft: 5000, txt: '5000+' },
+    { n: 'JA430', lat: 47.899472, lon: 10.015436, ft: 4000, txt: '4000+ · max 210 kt' }] },
+  // Fehlanflug: CF auf JA062, danach steigen auf 3100+ und links direkt zum ALG.
+  // Das Blatt gibt an JA062 selbst keine Höhe: die 3100+ gehören zum Steigschenkel
+  // dahinter, der kein Endkoordinatenpaar hat. Deshalb steht „dann 3100+“ am Punkt.
+  { id: 'RNP 06 Fehlanflug', art: 'miss', pts: [
+    { n: 'RW06', lat: 47.983306, lon: 10.225636, ft: 2114 },
+    { n: 'JA062', lat: 48.032503, lon: 10.349739, ft: 3100, txt: 'dann 3100+' },
+    { n: 'ALG', lat: 47.997381, lon: 10.262189, ft: 6000, txt: '6000 · max 230 kt' }] },
 ];
-// Punkte ohne gesicherten Streckenverlauf: nur die Lage, kein Schenkel
-const EDJA_PKT = [
-  { n: 'ALG', lat: 47.997381, lon: 10.262189, ft: 6000 },
-  { n: 'JA555', lat: 47.847669, lon: 10.176178, ft: 6000 },
+
+/* Warteverfahren über ALG. Veröffentlicht sind Haltepunkt, Einflugkurs (T 149,4) 147,
+   Linkskurven, A6000+, max 230 kt IAS und 1 Minute Schenkellänge. Die Form des Ovals ist
+   daraus gerechnet (TAS 258 kt, Schenkel 4,29 NM, Kurvenradius 1,37 NM bei Kurve Rate 1),
+   nicht veröffentlicht: bei anderer Geschwindigkeit oder Wind sieht die geflogene Bahn
+   anders aus, und der geschützte Luftraum ist deutlich größer als dieses Oval. */
+const EDJA_HOLD_LL = [
+    [48.05893,10.20780], [48.05380,10.21233], [48.04867,10.21686], [48.04354,10.22139], [48.03841,10.22593],
+    [48.03328,10.23046], [48.02815,10.23499], [48.02303,10.23952], [48.01790,10.24406], [48.01277,10.24859],
+    [48.00764,10.25312], [48.00251,10.25766], [47.99738,10.26219], [47.99492,10.26470], [47.99271,10.26767],
+    [47.99077,10.27104], [47.98914,10.27477], [47.98785,10.27878], [47.98692,10.28301], [47.98637,10.28738],
+    [47.98621,10.29182], [47.98643,10.29626], [47.98704,10.30061], [47.98803,10.30481], [47.98938,10.30878],
+    [47.99106,10.31245], [47.99304,10.31577], [47.99530,10.31867], [47.99779,10.32110], [48.00048,10.32302],
+    [48.00331,10.32441], [48.00623,10.32523], [48.00921,10.32548], [48.01217,10.32514], [48.01509,10.32423],
+    [48.01790,10.32275], [48.02055,10.32074], [48.02568,10.31621], [48.03081,10.31168], [48.03594,10.30714],
+    [48.04107,10.30261], [48.04620,10.29808], [48.05133,10.29355], [48.05646,10.28901], [48.06158,10.28448],
+    [48.06671,10.27995], [48.07184,10.27541], [48.07697,10.27088], [48.08210,10.26635], [48.08456,10.26384],
+    [48.08678,10.26087], [48.08871,10.25749], [48.09034,10.25377], [48.09163,10.24976], [48.09256,10.24553],
+    [48.09311,10.24116], [48.09327,10.23672], [48.09305,10.23228], [48.09244,10.22792], [48.09145,10.22373],
+    [48.09010,10.21976], [48.08842,10.21608], [48.08644,10.21277], [48.08418,10.20987], [48.08169,10.20744],
+    [48.07900,10.20551], [48.07617,10.20413], [48.07325,10.20330], [48.07028,10.20306], [48.06731,10.20340],
+    [48.06439,10.20431], [48.06158,10.20579], [48.05893,10.20780]
 ];
+const EDJA_HOLD_FIX = 12;   // Punkt 12 des Ovals ist der Haltepunkt ALG
+EDJA_APR.push({ id: 'Warteverfahren ALG', art: 'hold', pts: EDJA_HOLD_LL.map(([lat, lon], i) =>
+  (i === EDJA_HOLD_FIX
+    ? { n: 'ALG', lat, lon, ft: 6000, txt: '6000+ · 1 Min · links' }
+    : { lat, lon, ft: 6000 })) });
 
 function edjaNah() {
   const sm = (state.route && state.route.samples) || [];
@@ -6633,7 +6689,11 @@ function edjaNah() {
 /* ---------- IFR-Wegpunkte (ifr/waypoints.json) ----------
    Kenner und Lage der veroeffentlichten Wegpunkte aus Deutschland, der Schweiz, Oesterreich,
    Frankreich und Italien. Quelle: OpenNav (opennav.com), abgeglichen gegen das Luftfahrthandbuch:
-   ERTUL, JA430, JA438, JA555 und ALOXO stimmen dort auf die letzte veroeffentlichte Stelle.
+   JA430, JA438, JA555, JA450 und ALOXO stimmen dort auf die letzte veroeffentlichte Stelle.
+
+   Die Liste ist aber nicht ohne Fehler: ERTUL steht dort 16 m neben dem amtlichen FIMPE,
+   das Luftfahrthandbuch kennt ihn nicht. Er ist aus der Datei genommen, sonst stuenden im
+   Bild zwei Namen auf einem Punkt.
 
    Eine Hoehe steht hier bewusst nicht dabei. Ein Wegpunkt hat fuer sich keine: die 4500 ft an
    JA430 gelten im RNAV-Anflug auf die 06, in einem anderen Verfahren kann derselbe Punkt auf
@@ -6668,8 +6728,7 @@ function addIfrWp3d(T, parent) {
   if (!ifrWp.length || !v.xz || !v.xz.length) return;
   // Namen der Verfahrenspunkte nicht doppelt setzen
   const schon = new Set();
-  for (const a of EDJA_APR) for (const w of a.pts) schon.add(w.n);
-  for (const w of EDJA_PKT) schon.add(w.n);
+  for (const a of EDJA_APR) for (const w of a.pts) if (w.n) schon.add(w.n);
   const nah = [];
   for (const [ident, lat, lon] of ifrWp) {
     if (schon.has(ident)) continue;
@@ -6719,7 +6778,10 @@ function addAnfluege3d(T, parent) {
     // Zwischenpunkte auf den geraden Teilstücken: die Linie soll der Erdkrümmung der Projektion folgen
     const punkte = [];
     for (let i = 0; i < a.pts.length - 1; i++) {
-      const A = a.pts[i], B = a.pts[i + 1], N = 24;
+      const A = a.pts[i], B = a.pts[i + 1];
+      const pa = toXY(A.lat, A.lon), pb = toXY(B.lat, B.lon);
+      // Lange Schenkel fein unterteilen, die kurzen Stücke des Ovals gar nicht
+      const N = Math.max(1, Math.min(24, Math.round(Math.hypot(pb.x - pa.x, pb.z - pa.z) / 1.5)));
       const letzte = i === a.pts.length - 2;
       for (let j = 0; j <= (letzte ? N : N - 1); j++) {
         const f = j / N;
@@ -6743,14 +6805,17 @@ function addAnfluege3d(T, parent) {
     linie.computeLineDistances();   // ohne das bleibt die Linie durchgezogen
     parent.add(linie);
     // Senkrechtes Lot zum Boden: sonst lässt sich im Bild nicht sagen, worüber der Punkt steht
-    a.pts.forEach((w, i) => {
+    let erst = true;
+    for (const w of a.pts) {
+      if (!w.n) continue;            // Zwischenpunkte des Ovals tragen keinen Namen
       const p = toXY(w.lat, w.lon);
       lot.push(p.x, y(w.ft), p.z, p.x, v.groundAt(w.lat, w.lon) * V3_VEX, p.z);
-      // Nur am ersten Punkt steht, zu welchem Verfahren die Linie gehört
-      schild(i === 0 ? `${w.n} ${w.ft} · ${a.id}` : `${w.n} ${w.ft}`, w.lat, w.lon, w.ft, k.farbe);
-    });
+      const hoehe = w.txt != null ? w.txt : `${w.ft}`;
+      // Nur am ersten benannten Punkt steht, zu welchem Verfahren die Linie gehört
+      schild(erst ? `${w.n} ${hoehe} · ${a.id}` : `${w.n} ${hoehe}`, w.lat, w.lon, w.ft, k.farbe);
+      erst = false;
+    }
   }
-  for (const w of EDJA_PKT) schild(`${w.n} ${w.ft}`, w.lat, w.lon, w.ft, APR_ART.ils.farbe);
   if (lot.length) {
     const g2 = new T.BufferGeometry();
     g2.setAttribute('position', new T.Float32BufferAttribute(lot, 3));
