@@ -162,10 +162,15 @@
     .v3lab.as { color: #cfe8ff; font-weight: 600; }
     .v3lab.apr { color: #ff7ad0; font-weight: 700; font-size: 11px; }
     .v3lab.wp { color: #9fd2ff; font-weight: 600; font-size: 10px; }
+    /* Meldepunkte: in der 3D-Sicht steht das Schild vor Himmel und Gelände, nicht auf Weiß,
+       deshalb ein helleres Rot als auf der Karte. */
+    .v3lab.rp { color: #ff5a5a; font-weight: 700; font-size: 11px; }
+    .v3lab.rp.frei { color: #e2e2e2; font-weight: 600; }
     /* In der Synthetic Vision nur Luftraum-Labels zeigen (Orte/Wolken ausblenden) */
     .v3labels.svmode .v3lab:not(.as):not(.apr):not(.wp) { display: none; }
     /* …es sei denn, „Orte & Plätze" ist an: dann Städte und Flugplätze wieder zeigen */
-    .v3labels.svmode.svplaces .v3lab.city, .v3labels.svmode.svplaces .v3lab.ap { display: block; }
+    .v3labels.svmode.svplaces .v3lab.city, .v3labels.svmode.svplaces .v3lab.ap,
+    .v3labels.svmode.svplaces .v3lab.rp { display: block; }
     .elev { touch-action: pan-y; display: block; width: 100%; height: 180px; margin-top: 10px; border-radius: 12px; background: #070d1c; border: 1px solid var(--line); }
     .elevinfo { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
     .view3dmsg { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); }
@@ -5306,7 +5311,10 @@ function placeLabels3d() {
   const sv = v.labelBox.classList.contains('svmode'), pl = v.labelBox.classList.contains('svplaces');
   for (const L of [...v.labels, ...(v.asLabels || [])]) {
     const k = L.el.classList;
-    if (sv && !k.contains('as') && !k.contains('apr') && !k.contains('wp') && !(pl && (k.contains('city') || k.contains('ap')))) continue;   // per CSS ausgeblendet
+    // Dieselbe Auswahl wie im CSS daneben: weichen beide voneinander ab, steht ein Schild im
+    // Bild, das die Schleife nie setzt, oder umgekehrt.
+    if (sv && !k.contains('as') && !k.contains('apr') && !k.contains('wp')
+      && !(pl && (k.contains('city') || k.contains('ap') || k.contains('rp')))) continue;   // per CSS ausgeblendet
     q.set(L.x, L.g * V3_VEX + 0.01, L.z).project(v.camera);
     const ok = q.z < 1 && Math.abs(q.x) <= 1.05 && Math.abs(q.y) <= 1.05;
     if (!ok) { L.el.style.display = 'none'; continue; }
@@ -6984,6 +6992,52 @@ function addIfrWp3d(T, parent) {
   parent.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x5fb0ff, transparent: true, opacity: 0.75 })));
 }
 
+/* VFR-Meldepunkte in der 3D-Sicht: dieselben Punkte wie auf der Karte, als kurzer Strich auf
+   dem Gelände mit Namen. Das Zeichen steht im Namen selbst — gefülltes Dreieck für Pflicht,
+   offenes für freiwillig, wie in der ICAO-Karte. Nur die nächsten entlang der Strecke: bei
+   einem Flug quer durch Süddeutschland stünde sonst die halbe Liste im Bild.
+   In der Sicht aus dem Fenster erscheinen sie zusammen mit Orten und Plätzen. */
+const RPP_3D_NAH_KM = 10, RPP_3D_MAX = 30;
+function addMelde3d(T, parent) {
+  const v = view3d;
+  if (!meldePkte) {                                  // beim ersten Mal nachladen, dann neu zeichnen
+    ladeMeldePkte().then(() => { if (typeof update3d === 'function') update3d(); }).catch(() => {});
+    return;
+  }
+  if (!meldePkte.length || !v.xz || !v.xz.length) return;
+  const nah = [];
+  for (const p of meldePkte) {
+    const q = toXY(p.lat, p.lon);
+    let d2 = Infinity;
+    for (let i = 0; i < v.xz.length; i += 2) {       // jeder zweite Stützpunkt reicht für den Abstand
+      const dd = (v.xz[i].x - q.x) ** 2 + (v.xz[i].z - q.z) ** 2;
+      if (dd < d2) d2 = dd;
+    }
+    if (d2 <= RPP_3D_NAH_KM * RPP_3D_NAH_KM) nah.push({ p, q, d2 });
+  }
+  if (!nah.length) return;
+  nah.sort((a, b) => a.d2 - b.d2);
+  const seg = [], neue = [];
+  for (const { p, q } of nah.slice(0, RPP_3D_MAX)) {
+    const gKm = v.groundAt(p.lat, p.lon);
+    seg.push(q.x, gKm * V3_VEX, q.z, q.x, (gKm + 0.2) * V3_VEX, q.z);
+    const el = document.createElement('div');
+    el.className = `v3lab rp${p.p ? '' : ' frei'}`;
+    el.textContent = `${p.p ? '\u25b2' : '\u25b3'} ${p.n}`;
+    v.labelBox.appendChild(el);
+    neue.push({ el, x: q.x, z: q.z, g: gKm + 0.2, rp: true });
+  }
+  // Wer in der Liste weiter vorn steht, gewinnt bei Überlappung. Hinten angehängt verlieren die
+  // Meldepunkte rund um einen Platz gegen jedes andere Schild — gemessen bei EDJA: SIERRA stand
+  // im Bild und wurde trotzdem verdeckt. Sie gehören deshalb nach vorn, direkt hinter die
+  // Kartenmarke und die Anfluglinien, aber vor Wegpunkte, Orte, Plätze und Lufträume.
+  const i0 = v.labels.findIndex((L) => !L.apr && !L.mark);
+  v.labels.splice(i0 < 0 ? v.labels.length : i0, 0, ...neue);
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(seg, 3));
+  parent.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0xff5a5a, transparent: true, opacity: 0.7 })));
+}
+
 function addAnfluege3d(T, parent) {
   if (state.ifrOn === false || !edjaNah()) return;
   const v = view3d;
@@ -7068,6 +7122,7 @@ function rebuildOverlays(T) {
   if (state.asOn !== false && state.airspacesAll) addAirspaces3d(T, v.overlayGroup);
   addAnfluege3d(T, v.overlayGroup);   // Instrumentenanfluege Memmingen, nur in der Naehe
   addIfrWp3d(T, v.overlayGroup);      // IFR-Wegpunkte entlang der Strecke
+  addMelde3d(T, v.overlayGroup);      // VFR-Meldepunkte entlang der Strecke
   v.ovKey = overlayKey();
 }
 
