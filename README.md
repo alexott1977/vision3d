@@ -1,4 +1,4 @@
-# LSVGZ Performance
+# Aviate-Vision3D
 
 Progressive Web App für Leistungsberechnung und Fluginformationen für Luftfahrzeuge.
 

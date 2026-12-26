@@ -22,7 +22,7 @@ try {
 }
 
 Write-Host ""
-Write-Host "  LSVGZ Performance - lokaler PWA-Server" -ForegroundColor Cyan
+Write-Host "  Aviate-Vision3D - lokaler PWA-Server" -ForegroundColor Cyan
 Write-Host "  ---------------------------------------" -ForegroundColor Cyan
 Write-Host "  URL:  $prefix" -ForegroundColor Green
 Write-Host "  Root: $root" -ForegroundColor DarkGray

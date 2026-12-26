@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'lsvgz-v2.1-2026-12-24d';
+const CACHE_VERSION = 'av3d-v2.2-2026-12-26';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -29,7 +29,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k.startsWith('lsvgz-') && k !== CACHE_VERSION).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => (k.startsWith('av3d-') || k.startsWith('lsvgz-')) && k !== CACHE_VERSION).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();

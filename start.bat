@@ -3,7 +3,7 @@ setlocal
 set "PORT=%~1"
 if "%PORT%"=="" set "PORT=8765"
 echo.
-echo   LSVGZ Performance - PWA Launcher
+echo   Aviate-Vision3D - PWA Launcher
 echo   --------------------------------
 echo   Starte lokalen Server auf Port %PORT% ...
 echo.

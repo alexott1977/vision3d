@@ -317,7 +317,7 @@
     .wp-handle.wp-start::after { background: #c62828; }
     .wp-handle.wp-end { background: rgba(255,214,0,.35); border-color: #ffd600; }
     .wp-handle.wp-end::after { background: #ffd600; }
-      /* Hell-Modus (von der LSVGZ-App gesetzt) */
+      /* Hell-Modus (von der App gesetzt) */
     html.light { color-scheme: light; --bg: #eef3fb; --glass: rgba(255,255,255,0.92); --line: #c7d3ea; --text: #13213d; --muted: #4f6287; }
     html.light body { background: var(--bg); color: var(--text); }
     html.light .helpbox h4, html.light .helpclose { color: #2b3c5e; }
@@ -328,7 +328,7 @@
     .legs .legnote { color: var(--muted); margin-top: 4px; }
     .legs button { margin-top: 6px; }
     .legs .legsug { margin-top: 6px; }
-      /* Hellmodus (von der LSVGZ-App gesetzt): dunkle Flächen und helle Schrift umstellen */
+      /* Hellmodus (von der App gesetzt): dunkle Flächen und helle Schrift umstellen */
     html.light button:not(.on):not([aria-pressed=true]):not(.routedone):not(.primary):not(.data-fresh):not(.data-stale):not(.fsbtn):not(.safetyclose):not(.helpclose):not(.legendtab):not(.vtab),
     html.light .chipbtn:not([aria-pressed=true]), html.light input[type=text], html.light input[type=number], html.light input[type=password], html.light select,
     html.light .row label:has(> input[type=checkbox]) { background: #ffffff; color: #13213d; border-color: #b9c7e4; }
@@ -6347,16 +6347,16 @@ function drawRainMap() {
   state.rainKey = key;
 }
 
-// Hell-/Dunkelmodus: die Einbettung in der LSVGZ-App setzt die Klasse „light“ (siehe Nachricht unten)
+// Hell-/Dunkelmodus: die Einbettung in der App setzt die Klasse „light“ (siehe Nachricht unten)
 function isLightTheme() { return document.documentElement.classList.contains('light'); }
 window.addEventListener('message', (e) => {
   if (e.source !== window.parent || !e.data) return;
-  if (e.data.type === 'lsvgz-theme') {
+  if (e.data.type === 'av3d-theme') {
     document.documentElement.classList.toggle('light', !e.data.dark);
     document.documentElement.style.colorScheme = e.data.dark ? 'dark' : 'light';
     if (state.route && state.manifest) drawSection();
-  } else if (e.data.type === 'lsvgz-xs-set-view' && VIEW_TABS.some((t) => t.name === e.data.view)) {
-    // Die äußere LSVGZ-App hat eine eigene Karte/Cross-Section/3D-Sicht-Leiste unter dem X-Section-
+  } else if (e.data.type === 'av3d-xs-set-view' && VIEW_TABS.some((t) => t.name === e.data.view)) {
+    // Die äußere App hat eine eigene Karte/Cross-Section/3D-Sicht-Leiste unter dem X-Section-
     // Reiter; ein Klick dort schaltet hier genauso um wie die Reiterleiste in dieser Seite selbst.
     setActiveView(e.data.view);
   }
@@ -8759,13 +8759,13 @@ const VIEW_TABS = [
   { name: 'xs', btn: 'vtXs', pane: 'viewXs' },
   { name: '3d', btn: 'vt3d', pane: 'view3dSection' },
 ];
-// Die LSVGZ-App hat über dieser Seite dieselben drei Knöpfe. Allein geöffnet gibt es sie nur hier.
+// Die App hat über dieser Seite dieselben drei Knöpfe. Allein geöffnet gibt es sie nur hier.
 function hasAppTabs() {
   try { return window.parent !== window && !!window.parent.document.getElementById('xs-subnav'); } catch (e) { return false; }
 }
 function setActiveView(name) {
   const embedded = hasAppTabs();
-  document.getElementById('viewTabs').hidden = embedded;   // die LSVGZ-App hat dieselbe Leiste schon oben
+  document.getElementById('viewTabs').hidden = embedded;   // die App hat dieselbe Leiste schon oben
   document.body.classList.toggle('embedded', embedded);
   // Ein Vollbild der alten Ansicht beenden: sonst bleibt die Seite für das Scrollen gesperrt
   const fs = document.querySelector('.fsview'), fsPane = VIEW_TABS.find((t) => t.name === name);
@@ -8794,9 +8794,9 @@ function setActiveView(name) {
     else if (name === '3d' && state.route && hasWx()) schedule3d();
     checkNet();
   });
-  // Läuft diese Seite in der LSVGZ-App eingebettet, bekommt deren eigene Karte/Cross-Section/
+  // Läuft diese Seite in der App eingebettet, bekommt deren eigene Karte/Cross-Section/
   // 3D-Sicht-Leiste unter dem X-Section-Reiter mit, welche Ansicht hier gerade aktiv ist.
-  try { window.parent.postMessage({ type: 'lsvgz-xs-view', view: name }, '*'); } catch (e) {}
+  try { window.parent.postMessage({ type: 'av3d-xs-view', view: name }, '*'); } catch (e) {}
 }
 function initViewTabs() {
   for (const t of VIEW_TABS) {
