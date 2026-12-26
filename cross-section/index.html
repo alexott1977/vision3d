@@ -727,7 +727,7 @@
     <p data-for="map" id="mapHint"></p>
     <p data-for="xs">1 Sekunde auf eine Stelle im Querschnitt drücken: Gefahren (Gewitter, Vereisung, Niederschlag, Windscherung, Wolken, Sicht), Wetter auf deiner Flughöhe, Lufträume und amtliche Warnungen. Kurz auf einen Luftraum tippen zeigt seine Kurzinfo. Die Route änderst du unter „Karte“.</p>
     <p data-for="3d">Ein kleines Flugzeug zeigt deine Position in Flugrichtung. Kamera fliegt die Strecke auf Plan-Höhe ab. <b>Flugmodus:</b> Klick oben auf „GPS an“ – dann folgt die Synthetic Vision deiner GPS-Position und deiner <b>echten GPS-Höhe</b> gegenüber dem Gelände (Höhe und AGL im HUD). Gelände: 15 km links und rechts der Strecke hochauflösend (ca. 3 m, nach Klick auf „Wetter“), sonst Höhenmodell. Städte und Flugplätze sind beschriftet. Wolken aus den Wetterdaten – mit „Wolken“ ein-/ausblendbar, so wie man sie im Flug erwartet (Basis/Obergrenze aus dem Modell). Niederschlag wird flächig dort gezeigt, wo er ist: Regen blau, Schnee weiß, Hagel gelb, Gewitter als Blitz, Vereisung als dunkelblaue Schneeflocke (Schätzung); Nebel als Band entlang der Strecke. Lufträume als Wände (mit openAIP-Schlüssel und eingeschalteten Lufträumen). Im Flugmodus kommen Fahrt (GS) und Höhe aus dem GPS; <b>Querneigung, Längsneigung und Kompasskurs</b> aus dem Lagesensor des Geräts (Freigabe beim Einschalten). Beim Einschalten gilt deine Haltung des Geräts als gerade, mit <b>„Horizont 0"</b> stellst du sie neu ein. Der Kurs oben zeigt die Quelle (GPS/MAG/RTE). Je nach Einbaulage kann die Lage abweichen – kein Ersatz für Bordinstrumente. GPS-Höhe ist geometrisch und kann von der barometrischen Höhe abweichen.</p>
-    <p>Hilfsmittel für die Planung, kein offizielles Briefing. Vor dem Flug immer das amtliche Briefing und die NOTAM prüfen.<br>Wetter: Deutscher Wetterdienst (DWD), ICON-D2 · Bewölkung je Höhe: ICON-D2 (DWD Open Data), bei älteren Datenpaketen Live-Bewölkung über Open-Meteo (open-meteo.com, CC BY 4.0) · Flugplätze: OurAirports · Gelände: Copernicus DEM GLO-30 © DLR und Airbus, hochauflösend Mapterhorn (mapterhorn.com/attribution) · Orte: GeoNames (CC BY 4.0) · Karte: OpenTopoMap, OpenStreetMap · Lufträume und Funkfrequenzen: open flightmaps (public license) · GAFOR-Routen: hubair.de (nicht zur Navigation) · Webcam-Links: flyalps.de (AT), jetag.ch (CH) · Luftfahrtkarte: openAIP (eigener Schlüssel, nicht kommerziell lizenziert). Die Karte braucht Internet.<br>Flugkategorie ist eine Schätzung aus der Modell-Wolkenbasis. Nebel, Niederschlag und Gewitter kommen aus dem Wettercode des Modells; die Sichtweite ist eine grobe Schätzung, das Modell liefert keine Sicht.</p>
+    <p>Hilfsmittel für die Planung, kein offizielles Briefing. Vor dem Flug immer das amtliche Briefing und die NOTAM prüfen.<br>Wetter: Deutscher Wetterdienst (DWD), ICON-D2 · Bewölkung je Höhe: ICON-D2 (DWD Open Data), bei älteren Datenpaketen Live-Bewölkung über Open-Meteo (open-meteo.com, CC BY 4.0) · Flugplätze: OurAirports · Gelände: Copernicus DEM GLO-30 © DLR und Airbus, hochauflösend Mapterhorn (mapterhorn.com/attribution) · Orte: GeoNames (CC BY 4.0) · Karte: OpenTopoMap, OpenStreetMap · Lufträume und Funkfrequenzen: open flightmaps (public license) · GAFOR-Routen: hubair.de (nicht zur Navigation) · Webcam-Links: flyalps.de (AT), jetag.ch (CH) · Luftfahrtkarte: openAIP (eigener Schlüssel, nicht kommerziell lizenziert). Die Karte braucht Internet. Außerhalb von 43–49° N und 4–18° O arbeitet die App ohne Wetter: Gelände kommt dann von Mapterhorn, Orte von OpenStreetMap (ODbL) über Overpass, Flugplätze auf Wunsch aus der weltweiten OurAirports-Liste.<br>Flugkategorie ist eine Schätzung aus der Modell-Wolkenbasis. Nebel, Niederschlag und Gewitter kommen aus dem Wettercode des Modells; die Sichtweite ist eine grobe Schätzung, das Modell liefert keine Sicht.</p>
   </details>
 </main>
 
@@ -1089,13 +1089,20 @@ function terrainAt(lat, lon) {
       const hf = sampleGrid(DEM.fine.data, lat, lon, DEM.fine.grid);
       if (Number.isFinite(hf)) return hf;
     }
-    const hc = sampleGrid(DEM.coarse.data, lat, lon, DEM.coarse.grid);
-    if (Number.isFinite(hc)) return hc;
+    // sampleGrid klemmt außerhalb auf den Randwert, zieht die Küste also ins Landesinnere:
+    // deshalb erst prüfen, ob der Punkt überhaupt im Gitter liegt.
+    if (inGrid(DEM.coarse.grid, lat, lon)) {
+      const hc = sampleGrid(DEM.coarse.data, lat, lon, DEM.coarse.grid);
+      if (Number.isFinite(hc)) return hc;
+    }
   }
-  if (!hasWx()) return NaN;
-  const m = state.manifest;
-  if (state.index.has('TERRAIN')) return sampleGrid(field('TERRAIN'), lat, lon, m.grids.fine);
-  return sampleGrid(field('HSURF'), lat, lon, m.grids.coarse);
+  if (hasWx() && imWx(lat, lon)) {
+    const m = state.manifest;
+    const hw = state.index.has('TERRAIN') ? sampleGrid(field('TERRAIN'), lat, lon, m.grids.fine)
+      : sampleGrid(field('HSURF'), lat, lon, m.grids.coarse);
+    if (Number.isFinite(hw)) return hw;
+  }
+  return ausAt(lat, lon);   // außerhalb aller Pakete: nachgeladene Kacheln
 }
 
 /* ---------- Genaues Gelände entlang der Strecke (Mapterhorn) ----------
@@ -1189,6 +1196,127 @@ function hiresAt(sKm, dKm) {
   const row = clamp(Math.round((sKm * 1000) / HIRES_STEP_M), 0, HIRES.nA - 1);
   const col = clamp(Math.round((dKm * 1000 + HIRES_HALF_M) / HIRES_STEP_M), 0, HIRES.nX - 1);
   return HIRES.data[row * HIRES.nX + col];
+}
+
+/* ---------- Gelände außerhalb des Höhenmodell-Pakets (Mapterhorn) ----------
+   Das Paket in dem/ deckt 43–49° N und 4–18° O ab. Führt die Strecke darüber hinaus, holt die App
+   für den Rest Kacheln von tiles.mapterhorn.com: Zoom 9, Felder von rund 200 m, also etwa so genau
+   wie das grobe Paket. Je Feld gilt der höchste Bildpunkt, sonst fehlen Grate zwischen zwei Punkten.
+   Die Kacheln liegen danach in IndexedDB und stehen beim nächsten Mal auch ohne Netz bereit.
+   Quelle: Mapterhorn, Lizenzen unter mapterhorn.com/attribution */
+const AUS_Z = 9, AUS_POOL = 2, AUS_N = HIRES_TILE_PX / AUS_POOL;   // 256 Felder je Kachel
+const AUS_MAX = 300;                 // Obergrenze je Strecke, damit nicht ein Tippfehler halb Europa lädt
+const ausTiles = new Map();          // "x/y" -> Float32Array oder null (keine Daten)
+
+// Höhe (m) aus den nachgeladenen Kacheln; NaN, wenn für diesen Punkt nichts da ist
+function ausAt(lat, lon) {
+  if (!ausTiles.size || !(Math.abs(lat) < 85)) return NaN;
+  const t = tileXY(lat, lon, AUS_Z), v = ausTiles.get(`${t.x}/${t.y}`);
+  if (!v) return NaN;
+  const r = Math.min(AUS_N - 1, Math.floor(t.fy * AUS_N)), c = Math.min(AUS_N - 1, Math.floor(t.fx * AUS_N));
+  const h = v[r * AUS_N + c];
+  return h > -30000 ? h : NaN;
+}
+
+async function ausKachel(key) {
+  if (ausTiles.has(key)) return ausTiles.get(key);
+  let blob = await kvGet(tileDbKey(AUS_Z, key)).catch(() => null);
+  if (!blob) {
+    try { if (!(await fetchHiresTile(AUS_Z, key))) { ausTiles.set(key, null); return null; } }
+    catch (_) { return null; }   // Netzfehler: nicht als „keine Daten“ merken, beim nächsten Mal neu versuchen
+    blob = await kvGet(tileDbKey(AUS_Z, key)).catch(() => null);
+  }
+  if (!blob) { ausTiles.set(key, null); return null; }
+  const bmp = await createImageBitmap(blob);
+  const cv = new OffscreenCanvas(HIRES_TILE_PX, HIRES_TILE_PX), cx = cv.getContext('2d');
+  cx.drawImage(bmp, 0, 0);
+  const px = cx.getImageData(0, 0, HIRES_TILE_PX, HIRES_TILE_PX).data;
+  const v = new Float32Array(AUS_N * AUS_N).fill(-32768);
+  for (let y = 0, p = 0; y < HIRES_TILE_PX; y++) {
+    const row = Math.floor(y / AUS_POOL) * AUS_N;
+    for (let x = 0; x < HIRES_TILE_PX; x++, p += 4) {
+      const h = px[p] * 256 + px[p + 1] + px[p + 2] / 256 - 32768, i = row + Math.floor(x / AUS_POOL);
+      if (h > v[i]) v[i] = h;
+    }
+  }
+  bmp.close();
+  ausTiles.set(key, v);
+  return v;
+}
+
+// Deckt das Datengebiet diese Kachel ganz ab? Dann sorgen Höhenmodell- und Datenpaket dafür.
+// Geprüft wird gegen das Datengebiet, nicht gegen DEM: das Höhenmodell lädt erst bei Bedarf,
+// sonst würde für jede Strecke der ganze Streifen nachgeladen.
+function kachelImPaket(x, y) {
+  if (!state.manifest) return false;
+  const b = dataBounds();
+  const n = 2 ** AUS_Z, lonA = (x / n) * 360 - 180, lonB = ((x + 1) / n) * 360 - 180;
+  const lat = (yy) => (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * yy) / n)));
+  const latA = lat(y), latB = lat(y + 1);   // y wächst nach Süden: latA ist der Nordrand
+  return latB >= b.latMin && latA <= b.latMax && lonA >= b.lonMin && lonB <= b.lonMax;
+}
+
+// Kacheln für alles holen, was die Strecke außerhalb des Pakets berührt; Rand für die 3D-Sicht.
+// Gibt zurück, wie viele neu dazugekommen sind.
+async function ladeAusGelaende(route, randKm = 30) {
+  const sm = route && route.samples;
+  if (!sm || !sm.length) return 0;
+  let laMin = 90, laMax = -90, loMin = 180, loMax = -180;
+  for (const p of sm) {
+    if (p.lat < laMin) laMin = p.lat;
+    if (p.lat > laMax) laMax = p.lat;
+    if (p.lon < loMin) loMin = p.lon;
+    if (p.lon > loMax) loMax = p.lon;
+  }
+  const dLat = randKm / 111.2;
+  const dLon = randKm / (111.2 * Math.max(0.2, Math.cos(((laMin + laMax) / 2) * Math.PI / 180)));
+  laMin = Math.max(-84, laMin - dLat); laMax = Math.min(84, laMax + dLat);
+  loMin = Math.max(-180, loMin - dLon); loMax = Math.min(180, loMax + dLon);
+  const a = tileXY(laMax, loMin, AUS_Z), b = tileXY(laMin, loMax, AUS_Z);   // y wächst nach Süden
+  const offen = [];
+  for (let x = a.x; x <= b.x; x++) {
+    for (let y = a.y; y <= b.y; y++) {
+      const k = `${x}/${y}`;
+      if (ausTiles.has(k) || kachelImPaket(x, y)) continue;
+      offen.push(k);
+    }
+  }
+  if (!offen.length) return 0;
+  if (offen.length > AUS_MAX) {
+    setStatus(`Für das Gelände außerhalb des Pakets wären ${offen.length} Kacheln nötig. Bitte die Strecke kürzer fassen.`, true);
+    return 0;
+  }
+  setStatus(`Gelände außerhalb des Pakets: ${offen.length} Kacheln werden geladen …`);
+  let i = 0, da = 0;
+  const arbeiter = async () => {
+    while (i < offen.length) {
+      const k = offen[i++];
+      if (await ausKachel(k).catch(() => null)) da++;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, offen.length) }, arbeiter));
+  return da;
+}
+
+let ausLauf = 0;
+// Nach einer neuen Strecke: fehlendes Gelände nachladen und dann neu zeichnen
+async function ausGelaendeHolen() {
+  const r = state.route, lauf = ++ausLauf;
+  if (!r || !r.samples) return;
+  let n = 0, o = 0;
+  try { n = await ladeAusGelaende(r); } catch (e) { console.warn('Gelände außerhalb:', e.message); }
+  if (lauf !== ausLauf || state.route !== r) return;
+  try { o = await ladeAusOrte(r); } catch (e) { console.warn('Orte außerhalb:', e.message); }
+  if (lauf !== ausLauf || state.route !== r || !(n || o)) return;
+  state.stepCache.clear();
+  view3d.groundMax = null;
+  view3d.routeRef = null;
+  if (view3d.THREE) update3d();
+  drawSection();
+  const teile = [];
+  if (n) teile.push(`${n} Geländekacheln`);
+  if (o) teile.push(`${o} Orte`);
+  setStatus(`Außerhalb des Datengebiets nachgeladen: ${teile.join(' und ')}.`);
 }
 
 // Kopfzeile: welche Geländequalität gerade gilt
@@ -1315,18 +1443,160 @@ async function loadHiresCache() {
   showTerr();
 }
 
+// Online geholte Orte außerhalb des Datengebiets: eigene Liste, weil loadPlaces() state.places
+// neu setzt und sie sonst beim nächsten Durchlauf verschwinden würden
+let ausOrte = [];
+
 // Städte für die Beschriftung (web/places.json, GeoNames); offline aus dem Speicher
 async function loadPlaces() {
   try {
     const r = await fetch('places.json', { cache: 'no-cache' });
     if (r.ok) {
       const j = await r.json();
-      state.places = j;
+      state.places = ausOrte.length ? j.concat(ausOrte) : j;
       await kvSet('places', j).catch(() => {});
       return;
     }
   } catch (_) { /* offline */ }
-  state.places = (await kvGet('places').catch(() => null)) || [];
+  const k = (await kvGet('places').catch(() => null)) || [];
+  state.places = ausOrte.length ? k.concat(ausOrte) : k;
+}
+
+/* ---------- Flugplätze außerhalb des Datenpakets (OurAirports, weltweit) ----------
+   Das Paket deckt 43–49° N und 4–18° O ab. Wer darüber hinaus plant, kann die weltweite Liste
+   einmal nachladen: rund 13 MB, danach liegt sie im Gerät und steht auch ohne Netz bereit.
+   Quelle: OurAirports (Gemeinfrei), dieselbe Quelle wie im Paket; Funkfrequenzen sind dort nicht
+   dabei, die kommen weiter aus open flightmaps, soweit sie das Gebiet abdecken. */
+const WELT_CSV = 'https://davidmegginson.github.io/ourairports-data/airports.csv';
+const WELT_TYPEN = new Set(['large_airport', 'medium_airport', 'small_airport']);
+let weltPlaetze = null, weltLaeuft = null;
+
+// CSV mit Anführungszeichen und Zeilenumbrüchen in Feldern
+function csvZeilen(text) {
+  const zeilen = [];
+  let feld = '', zeile = [], inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) {
+      if (c === '"') { if (text[i + 1] === '"') { feld += '"'; i++; } else inQ = false; }
+      else feld += c;
+    } else if (c === '"') inQ = true;
+    else if (c === ',') { zeile.push(feld); feld = ''; }
+    else if (c === '\n') { zeile.push(feld); zeilen.push(zeile); zeile = []; feld = ''; }
+    else if (c !== '\r') feld += c;
+  }
+  if (feld || zeile.length) { zeile.push(feld); zeilen.push(zeile); }
+  return zeilen;
+}
+
+function csvZuPlaetzen(text) {
+  const z = csvZeilen(text);
+  if (!z.length) return [];
+  const k = {};
+  z[0].forEach((n, i) => { k[n.trim()] = i; });
+  const out = [];
+  for (let i = 1; i < z.length; i++) {
+    const r = z[i];
+    if (!WELT_TYPEN.has(r[k.type])) continue;
+    const code = String(r[k.icao_code] || r[k.ident] || '').trim().toUpperCase();
+    if (!/^[A-Z]{4}$/.test(code)) continue;
+    const lat = +r[k.latitude_deg], lon = +r[k.longitude_deg];
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const e = +r[k.elevation_ft];
+    out.push({ code, name: (r[k.name] || code).trim(), lat, lon, elev_ft: Number.isFinite(e) ? e : null, type: r[k.type] });
+  }
+  return out;
+}
+
+// Dazunehmen, ohne die Plätze des Pakets zu verdrängen: die haben Funkfrequenzen
+function nutzeWeltplaetze() {
+  if (!weltPlaetze || !state.airList) return 0;
+  const neu = [];
+  for (const a of weltPlaetze) if (!state.airports.has(a.code)) { state.airports.set(a.code, a); neu.push(a); }
+  if (neu.length) { state.airList = state.airList.concat(neu); drawAirports(); }
+  return neu.length;
+}
+
+async function ladeWeltplaetze() {
+  if (weltLaeuft) return weltLaeuft;
+  weltLaeuft = (async () => {
+    let liste = await kvGet('weltplaetze').catch(() => null);
+    if (!liste || !liste.length) {
+      setStatus('Weltweite Flugplatzliste wird geladen …');
+      const r = await fetch(WELT_CSV, { signal: AbortSignal.timeout(180000) });
+      if (!r.ok) throw new Error('Die weltweite Flugplatzliste ließ sich nicht laden.');
+      liste = csvZuPlaetzen(await r.text());
+      if (!liste.length) throw new Error('Die weltweite Flugplatzliste war leer.');
+      await kvSet('weltplaetze', liste).catch((e) => console.warn('Weltplätze nicht gespeichert:', e.message));
+    }
+    weltPlaetze = liste;
+    return nutzeWeltplaetze();
+  })().finally(() => { weltLaeuft = null; });
+  return weltLaeuft;
+}
+
+// Fehlt ein Flugplatz, einmal fragen, ob die weltweite Liste geholt werden soll
+let weltGefragt = false;
+async function weltplatzAnbieten(code) {
+  if (weltPlaetze || weltGefragt || !navigator.onLine) return;
+  weltGefragt = true;
+  const ja = await askChoice(
+    `„${code}“ ist im Datenpaket nicht enthalten: das deckt 43–49° N und 4–18° O ab. Soll die App die Flugplätze der ganzen Welt nachladen? Rund 13 MB, danach sind sie auch ohne Netz da. Wetter und Querschnitt gibt es außerhalb des Gebiets trotzdem nicht.`,
+    [{ value: 'ja', label: 'Nachladen', hint: 'rund 13 MB', primary: true }], 'Später');
+  if (ja !== 'ja') { weltGefragt = false; return; }
+  try {
+    const n = await ladeWeltplaetze();
+    setStatus(`${n} weitere Flugplätze stehen bereit. Die Route lässt sich jetzt noch einmal berechnen.`);
+    runRoute();
+  } catch (e) { setStatus(e.message, true); weltGefragt = false; }
+}
+
+/* ---------- Orte außerhalb des Pakets (OpenStreetMap über Overpass) ----------
+   places.json ist auf das Datengebiet geschnitten. Führt die Strecke darüber hinaus, holt die App
+   Städte und größere Orte für den Umkreis der Strecke von Overpass. Gröber als im Paket: dort
+   stehen auch Dörfer, hier nur „city“ und „town“ — zur Orientierung in der 3D-Sicht reicht das.
+   Quelle: OpenStreetMap-Mitwirkende, ODbL. */
+const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
+let ausOrteKey = '';   // ausOrte steht oben bei loadPlaces()
+async function ladeAusOrte(route, randKm = 30) {
+  const sm = route && route.samples;
+  if (!sm || !sm.length || !navigator.onLine) return 0;
+  let laMin = 90, laMax = -90, loMin = 180, loMax = -180;
+  for (const p of sm) {
+    if (p.lat < laMin) laMin = p.lat;
+    if (p.lat > laMax) laMax = p.lat;
+    if (p.lon < loMin) loMin = p.lon;
+    if (p.lon > loMax) loMax = p.lon;
+  }
+  const dLat = randKm / 111.2;
+  const dLon = randKm / (111.2 * Math.max(0.2, Math.cos(((laMin + laMax) / 2) * Math.PI / 180)));
+  const s = Math.max(-85, laMin - dLat).toFixed(3), n = Math.min(85, laMax + dLat).toFixed(3);
+  const w = Math.max(-180, loMin - dLon).toFixed(3), e = Math.min(180, loMax + dLon).toFixed(3);
+  const key = `${s},${w},${n},${e}`;
+  if (key === ausOrteKey) return 0;
+  if ((+n - +s) * (+e - +w) > 100) return 0;   // zu großer Ausschnitt: Overpass würde abbrechen
+  const q = `[out:json][timeout:60];node["place"~"^(city|town)$"](${s},${w},${n},${e});out 3000;`;
+  try {
+    if (!state.places || !state.places.length) await loadPlaces();   // sonst ist die Dublettenprüfung blind
+    const r = await fetch(OVERPASS_URL, { method: 'POST', body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(75000) });
+    if (!r.ok) return 0;
+    const j = await r.json();
+    const da = new Set((state.places || []).map((p) => `${p.name}|${p.lat.toFixed(2)}`));
+    const neu = [];
+    for (const x of j.elements || []) {
+      const name = x.tags && x.tags.name;
+      if (!name || !Number.isFinite(x.lat) || !Number.isFinite(x.lon)) continue;
+      const id = `${name}|${x.lat.toFixed(2)}`;
+      if (da.has(id)) continue;
+      da.add(id);
+      neu.push({ name, lat: x.lat, lon: x.lon, pop: +(x.tags.population || 0) || (x.tags.place === 'city' ? 50000 : 5000) });
+    }
+    if (!neu.length) return 0;
+    ausOrteKey = key;
+    ausOrte = ausOrte.concat(neu);
+    state.places = (state.places || []).concat(neu);
+    return neu.length;
+  } catch (_) { return 0; }
 }
 
 const DATA_BASE = 'https://alexott1977.github.io/querschnitt-app/data/';
@@ -1410,10 +1680,13 @@ async function loadPlan() {
   state.manifest = plan.manifest;
   state.fetchedAt = fetchedAtOf(plan);
   useAirports(plan.airports);
+  // Früher nachgeladene Weltplätze stehen im Gerät: ohne Netz und ohne Nachfrage dazunehmen
+  kvGet('weltplaetze').then((l) => { if (l && l.length) { weltPlaetze = l; nutzeWeltplaetze(); } }).catch(() => {});
 }
 function useAirports(list) {
   state.airList = list;
   state.airports = new Map(list.map((a) => [a.code, a]));
+  if (weltPlaetze) nutzeWeltplaetze();   // nachgeladene Plätze überleben einen Paketwechsel
   drawAirports();
 }
 // Zeitpunkt der letzten Prüfung oder des Downloads, was neuer ist
@@ -1672,6 +1945,23 @@ function dataBounds() {
   return { latMin: g.lat0, latMax: g.lat0 + g.dlat * (g.nlat - 1), lonMin: g.lon0, lonMax: g.lon0 + g.dlon * (g.nlon - 1) };
 }
 
+// Deckt das Wettermodell diesen Punkt ab? ICON-D2 rechnet nur Mitteleuropa, und sampleGrid klemmt
+// außerhalb auf den Randwert. Außerhalb arbeitet die App deshalb ohne Wetter weiter: Karte, Gelände,
+// Flugplätze und Lufträume bleiben, Querschnitt und Wetterdarstellung fallen aus.
+function imWx(lat, lon) {
+  if (!state.manifest) return false;
+  const b = dataBounds();
+  return lat >= b.latMin && lat <= b.latMax && lon >= b.lonMin && lon <= b.lonMax;
+}
+// Liegt die ganze Strecke im Modellgebiet?
+function routeImWx(r) {
+  r = r || state.route;
+  if (!r || !state.manifest) return true;
+  const pts = r.samples || r.points || [];
+  for (const p of pts) if (!imWx(p.lat, p.lon)) return false;
+  return true;
+}
+
 const GAFOR_SNAP_KM = 5;
 function findGaforLeg(latA, lonA, latB, lonB) {
   if (!gaforDoc || !gaforDoc.routes) return null;
@@ -1732,7 +2022,6 @@ function tokenName(tok) { return parseToken(tok).kind === 'pt' ? (ptNames[tok] |
 function buildRoute(tokens) {
   nameTokens(tokens);
   const pts = [];
-  const b = dataBounds();
   for (const tok of tokens) {
     const p = parseToken(tok);
     if (p.kind === 'icao') {
@@ -1740,9 +2029,7 @@ function buildRoute(tokens) {
       if (!ap) throw new Error(`Flugplatz „${p.code}“ ist im Datenpaket nicht enthalten.`);
       pts.push({ code: ap.code, lat: ap.lat, lon: ap.lon, token: tok });
     } else {
-      if (p.lat < b.latMin || p.lat > b.latMax || p.lon < b.lonMin || p.lon > b.lonMax) {
-        throw new Error(`Wegpunkt ${tok} liegt außerhalb des Datenbereichs (Breite ${b.latMin}–${b.latMax}, Länge ${b.lonMin}–${b.lonMax}).`);
-      }
+      // Außerhalb des Modellgebiets ist die Strecke erlaubt, nur ohne Wetter und ohne Querschnitt.
       pts.push({ code: ptNames[tok], lat: p.lat, lon: p.lon, token: tok });
     }
   }
@@ -1855,16 +2142,17 @@ function updateRouteUi() {
   document.getElementById('routeReverse').hidden = n < 2;
   document.getElementById('sdSave').hidden = !state.route;
   const net = state.net, plan = !!state.route && planning(), opening = net.boot && net.scope === netScope();
-  document.body.classList.toggle('nowx', !hasWx());
+  document.body.classList.toggle('nowx', !wxHier());
   const lock = routeLocked();
   document.body.classList.toggle('locked', lock);
   document.getElementById('drawClear').hidden = !state.drawMode && !lock;
   document.getElementById('routeDone').hidden = !state.route || !(net.loading || !lock || (plan && !opening));
   for (const d of document.querySelectorAll('.wxneed')) {
     d.hidden = !(plan || net.loading);
-    d.firstChild.textContent = !hasWx() ? (net.boot ? 'Das gespeicherte Wetter wird geöffnet …' : 'Für diese Route ist noch kein Wetter geladen.')
+    d.firstChild.textContent = !routeImWx() ? 'Diese Strecke verlässt das Gebiet des Wettermodells ICON-D2. Karte, Gelände, Flugplätze und Lufträume bleiben; Wetter und Querschnitt gibt es dafür nicht.'
+      : !hasWx() ? (net.boot ? 'Das gespeicherte Wetter wird geöffnet …' : 'Für diese Route ist noch kein Wetter geladen.')
       : `Du siehst das gespeicherte Wetter${state.fetchedAt ? ` von ${new Date(state.fetchedAt).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}. Für diese Route ist noch kein aktuelles geladen.`;
-    d.lastChild.hidden = net.boot && !hasWx();
+    d.lastChild.hidden = (net.boot && !hasWx()) || !routeImWx();
   }
   wxNote(net.note);
   document.getElementById('drawBtn').innerHTML = state.drawMode ? '<i>✕ </i>Abbruch<small>alte Route</small>' : '<i>✚ </i>Neu<small>Route</small>';
@@ -1941,10 +2229,13 @@ function runRoute() {
     setStatus(`Route berechnet: ${state.route.codes.join(' → ')}`);
     loadAirspaces();
     loadNavaids();
+    ausGelaendeHolen();   // Gelände außerhalb des Pakets nachholen, dann neu zeichnen
     if (state.drawMode) setDrawMode(false);   // Start und Ziel stehen: ab jetzt kommt jeder Punkt dazwischen
     checkNet();
   } catch (e) {
     setStatus(e.message, true);
+    const m = /Flugplatz „([A-Z0-9]{3,4})“/.exec(e.message);
+    if (m) weltplatzAnbieten(m[1]);
   }
 }
 
@@ -2039,7 +2330,7 @@ function renderLegs() {
   const r = state.route;
   if (!r || !r.waypoints || r.waypoints.length < 2 || !r.samples) { box.hidden = true; box.replaceChildren(); return; }
   const tas = Math.max(30, Number(el.tas.value) || 120);
-  const full = hasWx() && state.secFor === r;   // Querschnitt gerechnet? Beim Planen nur Kurs, Strecke und Zeit ohne Wind
+  const full = wxHier() && state.secFor === r;   // Querschnitt gerechnet? Beim Planen nur Kurs, Strecke und Zeit ohne Wind
   const eta = full && state.eta && state.eta.t && state.eta.t.length === r.samples.length ? state.eta : null;
   const wp = r.waypoints;
   const rows = [];
@@ -2191,7 +2482,7 @@ async function importFlightplan(file) {
     }
     const b = dataBounds();
     const out = r.points.find((p) => p.lat < b.latMin || p.lat > b.latMax || p.lon < b.lonMin || p.lon > b.lonMax);
-    if (out) throw new Error(`Die Route verlässt den Datenbereich der App (Breite ${b.latMin}–${b.latMax}, Länge ${b.lonMin}–${b.lonMax}): ${label(out)}. Die bisherige Route bleibt.`);
+    if (out) setStatus(`Die Route verlässt das Gebiet des Wettermodells (${label(out)}). Sie wird geladen, Wetter und Querschnitt gibt es dafür aber nicht.`);
     for (const k of Object.keys(sdMeta)) delete sdMeta[k];
     const tokens = r.points.map((p) => {
       const a = sdAirport(p);
@@ -4143,7 +4434,7 @@ function hideSectionPop() {
 function showSectionInfo(px, py, clientX, clientY) {
   hideSectionPop();
   const L = state.layout;
-  if (!L || !state.route || !hasWx()) return;
+  if (!L || !state.route || !wxHier()) return;
   const samples = state.route.samples, total = state.route.length;
   const s = clamp(L.vA + ((px - L.padL) / L.W) * L.len, 0, total);
   const mClick = Math.max(0, L.top * (1 - (py - L.padT) / L.H));
@@ -4884,7 +5175,7 @@ function setPosS(s) {
     if (show3d()) checkRouteAhead(true);   // Luftraumwarnung nur in der 3D-Sicht
     if (v.THREE && v.renderer) { update3d(); return; }
     // Auch ohne 3D-Darstellung (noch nicht geöffnet, offline, kein WebGL) bewegt sich die Linie
-    if (hasWx()) { drawSection({ fromFly: true }); drawElev(v.s); }
+    if (wxHier()) { drawSection({ fromFly: true }); drawElev(v.s); }
   });
 }
 
@@ -5243,7 +5534,7 @@ function scheduleSection() {
 }
 function update3d(opts = {}) {
   const v = view3d;
-  if (!v.THREE || !v.renderer || !state.route || !hasWx()) return;
+  if (!v.THREE || !v.renderer || !state.route) return;   // ohne Wetter bleiben Gelände, Lufträume und Beschriftung
   const T = v.THREE;
   // Andere Ansicht offen: nur Position und Querschnitt nachführen, nichts Unsichtbares zeichnen
   if (!show3d()) {
@@ -5380,7 +5671,7 @@ function update3d(opts = {}) {
 // Höhenprofil: Gelände entlang der Strecke (Zeitstufe), Plan-Höhe, rot wo das Gelände darüber liegt, und die Position
 function drawElev(s) {
   const cv = document.getElementById('elev');
-  if (!cv || !state.route || !hasWx()) return;
+  if (!cv || !state.route || !wxHier()) return;
   const dpr = Math.min(window.devicePixelRatio || 1, (window.innerWidth < 768) ? 1.5 : 2);
   const w = cv.clientWidth || 600, h = 180;
   cv.width = Math.round(w * dpr);
@@ -6333,14 +6624,14 @@ function rebuildOverlays(T) {
   // Namen der Lufträume neu setzen
   for (const L of v.asLabels || []) L.el.remove();
   v.asLabels = [];
-  const sd = stepData(state.stepIdx);
+  const sd = wxHier() ? stepData(state.stepIdx) : null;   // außerhalb des Modellgebiets gibt es kein Wetter
   // Wolken-Beschriftungen neu setzen (stehen vorn in der Liste: haben Vorrang vor Ortsnamen)
   for (const L of v.labels.filter((x) => x.cloud || x.apr)) L.el.remove();
   v.labels = v.labels.filter((x) => !x.cloud && !x.apr);
   // Wettererscheinungen: am Wetter-Schalter; Wolken: eigener Schalter in der 3D-Ansicht
-  if (state.wxOn !== false && sd.wx) addWeather3d(T, sd, v.overlayGroup);
-  if (state.wxOn !== false) addPrecip3d(T, sd, v.overlayGroup);
-  if (state.cloudOn !== false) { addClouds3d(T, sd, v.overlayGroup); addCloudLines3d(T, sd, v.overlayGroup); }
+  if (sd && state.wxOn !== false && sd.wx) addWeather3d(T, sd, v.overlayGroup);
+  if (sd && state.wxOn !== false) addPrecip3d(T, sd, v.overlayGroup);
+  if (sd && state.cloudOn !== false) { addClouds3d(T, sd, v.overlayGroup); addCloudLines3d(T, sd, v.overlayGroup); }
   if (state.asOn !== false && state.airspacesAll) addAirspaces3d(T, v.overlayGroup);
   addAnfluege3d(T, v.overlayGroup);   // Instrumentenanfluege Memmingen, nur in der Naehe
   v.ovKey = overlayKey();
@@ -6483,7 +6774,7 @@ function sectionSoon() { if (!secSoon) secSoon = requestAnimationFrame(() => { s
 function drawSection(opts = {}) {
   drawRainMap();
   if (!state.route || !state.manifest) return;
-  if (!hasWx() || (planning() && !secShown())) {   // Planung auf der Karte: nur Strecke, Kurs und Zeit
+  if (!wxHier() || (planning() && !secShown())) {   // Planung auf der Karte: nur Strecke, Kurs und Zeit
     state.secFor = null;
     legsSoon();
     const km = state.route.length, tas = Math.max(30, Number(el.tas.value) || 120);
@@ -7642,11 +7933,7 @@ function insertTokenAt(tok, lat, lon) {
 function inData(ll, name) {
   if (!state.manifest) { setStatus('Auf diesem Gerät sind noch keine Flugplätze gespeichert.', true); askNet('leer'); return false; }
   if (!ll) { setStatus(`${name} ist im Datenpaket nicht enthalten.`, true); return false; }
-  const b = dataBounds();
-  if (ll.lat < b.latMin || ll.lat > b.latMax || ll.lon < b.lonMin || ll.lon > b.lonMax) {
-    setStatus(`${name} liegt außerhalb des Datenbereichs (Breite ${b.latMin}–${b.latMax}, Länge ${b.lonMin}–${b.lonMax}).`, true);
-    return false;
-  }
+  if (!imWx(ll.lat, ll.lon)) setStatus(`${name} liegt außerhalb des Wettermodells. Der Punkt kommt dazu, Wetter und Querschnitt gibt es für diese Strecke dann nicht.`);
   return true;
 }
 function addRoutePoint(tok) {
@@ -8907,7 +9194,7 @@ function setActiveView(name) {
       if (name === 'xs' || state.secFor !== state.route) drawSection();
     }
     if (name === '3d' && view3d.renderer) { resize3d(); update3d(); if (view3d.terrainTexOn) applyTerrainTexture(); }
-    else if (name === '3d' && state.route && hasWx()) schedule3d();
+    else if (name === '3d' && state.route) schedule3d();
     checkNet();
   });
   // Läuft diese Seite in der App eingebettet, bekommt deren eigene Karte/Cross-Section/
@@ -9221,10 +9508,12 @@ const netScope = () => (state.route ? state.tokens.join(' ') : '');
 const show3d = () => !document.getElementById('view3dSection').hidden;
 const secShown = () => show3d() || !document.getElementById('viewXs').hidden;
 const hasWx = () => !!(state.index && state.bytes);
+// Wetter für diese Strecke: Paket geladen und die Strecke liegt im Modellgebiet
+const wxHier = () => hasWx() && routeImWx();
 // Planung: für diese Route ist noch kein Wetter geladen
-const planning = () => !hasWx() || state.net.scope !== netScope();
+const planning = () => !wxHier() || state.net.scope !== netScope();
 // Wetter auf der Karte (Niederschlag, GAFOR-Einstufung): ab dem ersten Laden, auch wenn sich die Route danach ändert
-const wxOnMap = () => hasWx() && (state.net.on || !planning());
+const wxOnMap = () => wxHier() && (state.net.on || !planning());
 function setWxScope(scope) {
   state.net.scope = scope;
   if (scope) localStorage.setItem('querschnitt.wxScope', scope); else localStorage.removeItem('querschnitt.wxScope');
