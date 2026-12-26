@@ -5163,6 +5163,21 @@ function pointAt(s) {
   return { x: v.xz[lo].x + (v.xz[hi].x - v.xz[lo].x) * t, z: v.xz[lo].z + (v.xz[hi].z - v.xz[lo].z) * t };
 }
 
+/* Wie pointAt, aber über Anfang und Ende hinaus: dort läuft die Strecke geradlinig in
+   Richtung des ersten bzw. letzten Stücks weiter. Nur fürs Geländeband gedacht — sonst
+   endete das Band genau am Zielflugplatz, und der läge auf der Schnittkante. */
+function pointAtExt(s) {
+  const v = view3d, sm = v.sS, n = sm.length;
+  if (n < 2 || (s >= sm[0] && s <= sm[n - 1])) return pointAt(s);
+  const vorne = s < sm[0];
+  const a = vorne ? v.xz[0] : v.xz[n - 1];
+  const b = vorne ? v.xz[1] : v.xz[n - 2];
+  const tx = a.x - b.x, tz = a.z - b.z;
+  const tl = Math.hypot(tx, tz) || 1;
+  const d = vorne ? sm[0] - s : s - sm[n - 1];
+  return { x: a.x + (tx / tl) * d, z: a.z + (tz / tl) * d };
+}
+
 // Breite und Länge auf der Strecke bei s (km), für die Karte
 function latLonAt(s) {
   const sm = state.route.samples, n = sm.length;
@@ -5240,6 +5255,7 @@ function routeSAtLatLng(lat, lon) {
 }
 
 // Gelände-Netz um die Strecke aus dem Datenpaket (TERRAIN, sonst HSURF)
+const MESH_UEBER_KM = 5;   // so weit reicht das Geländeband über Start und Ziel hinaus
 function buildTerrain(T) {
   const v = view3d;
   const total = state.route.length;
@@ -5256,15 +5272,18 @@ function buildTerrain(T) {
     for (let k = 0; k < 30; k++) offs.push(5.5 + k * 0.5);
   }
   const NX = offs.length;
-  const nA = Math.ceil(total / DS) + 1;
+  // Ein Stück über beide Enden hinaus, damit der Zielflugplatz nicht auf der Schnittkante
+  // liegt. Bewusst knapp: 5 km reichen, damit der Platz und sein Umfeld im Bild stehen.
+  const S0 = -MESH_UEBER_KM, S1 = total + MESH_UEBER_KM;
+  const nA = Math.ceil((S1 - S0) / DS) + 1;
   const rows = new Float32Array(nA * 4);   // je Reihe: Mitte und Richtung der Strecke, siehe meshTopAt()
   const col = new Float32Array(nA * NX * 3);
   const pos = new Float32Array(nA * NX * 3);
   const hgt = new Float32Array(nA * NX);
   for (let a = 0; a < nA; a++) {
-    const s = Math.min(total, (a * total) / (nA - 1));
-    const c = pointAt(s);
-    const cA = pointAt(Math.max(0, s - 0.05)), cB = pointAt(Math.min(total, s + 0.05));
+    const s = S0 + (a * (S1 - S0)) / (nA - 1);
+    const c = pointAtExt(s);
+    const cA = pointAtExt(s - 0.05), cB = pointAtExt(s + 0.05);
     let tx = cB.x - cA.x, tz = cB.z - cA.z;
     const tl = Math.hypot(tx, tz) || 1;
     tx /= tl; tz /= tl;
@@ -5275,7 +5294,10 @@ function buildTerrain(T) {
       const x = c.x + px * d, z = c.z + pz * d;
       const lat = v.center.lat - z / 111.2, lon = v.center.lon + x / v.center.kx;
       // Innerhalb von 3 km: hochauflösender Streifen (gleicher Querversatz wie oben), sonst Höhenmodell
-      const hh = hiresValid() && Math.abs(d) <= HIRES_HALF_M / 1000 ? hiresAt(s, d) : NaN;
+      // hiresAt klemmt außerhalb der Strecke auf die Randreihe: dann stünde hinter dem Ziel
+      // dasselbe Gelände noch einmal. Außerhalb deshalb das Höhenmodell nehmen.
+      const hh = hiresValid() && s >= 0 && s <= total && Math.abs(d) <= HIRES_HALF_M / 1000
+        ? hiresAt(s, d) : NaN;
       const h = Number.isFinite(hh) ? hh : terrainAt(lat, lon);
       const m = Number.isFinite(h) ? h : 0;
       const k = a * NX + q;
@@ -6596,8 +6618,10 @@ const EDJA_NAH_KM = 30;          // nur zeichnen, wenn die Strecke so nah an Mem
    sid und star sind vorgesehen, aber noch nicht gezeichnet — dafür fehlen mir die Reihenfolgen
    der Punkte und ihre Höhen aus den Karten; die Koordinatentabellen allein geben sie nicht her. */
 const APR_ART = {
-  ils:   { farbe: 0xff1f8f, strich: 0.9,  lueck: 0.35, rohr: 0.13, name: 'ILS' },
-  rnp:   { farbe: 0xff8ad8, strich: 0.55, lueck: 0.45, rohr: 0.11, name: 'RNP' },
+  // Anflugbahnen rot: sie sind das, woran man den Gleitwinkel abliest, und sollen sich
+  // von Lufträumen (gelb), Orten (weiß) und Wegpunkten (hellblau) klar abheben.
+  ils:   { farbe: 0xff1f1f, strich: 0.9,  lueck: 0.35, rohr: 0.13, name: 'ILS' },
+  rnp:   { farbe: 0xff6b6b, strich: 0.55, lueck: 0.45, rohr: 0.11, name: 'RNP' },
   trans: { farbe: 0xb57aff, strich: 1.1,  lueck: 0.55, rohr: 0.10, name: 'Übergang' },
   miss:  { farbe: 0xff7a3d, strich: 1.6,  lueck: 0.7,  rohr: 0.10, name: 'Fehlanflug' },
   hold:  { farbe: 0x66e0c8, strich: 0.45, lueck: 0.3,  rohr: 0.08, name: 'Warteverfahren' },
@@ -6625,14 +6649,25 @@ const EDJA_APR = [
     { n: 'JA438', lat: 48.078428, lon: 10.466167, ft: 4000 },
     { n: 'JA240', lat: 48.060806, lon: 10.423985, ft: 4000 },
     { n: 'TUXNE', lat: 48.043829, lon: 10.381225, ft: 4000 },
-    { n: 'RWY 24', lat: 47.993800, lon: 10.252020, ft: 2110 }] },
-  // Endanflug ab JA430. Die 2114 ft am Aufsetzpunkt sind Platzhöhe 2064 plus die
-  // veröffentlichten 50 ft Schwellenüberflughöhe; der Strich FIMPE→RW06 ist damit die
-  // veröffentlichte 3,0-Grad-Bahn (nachgerechnet 3,01 Grad).
+    { n: 'RWY 24', lat: 47.993800, lon: 10.252020, ft: 2114, txt: '−3,0° · TCH 50 ft' },
+    { n: 'Aufsetzpunkt', lat: 47.992465, lon: 10.248660, ft: 2064 }] },
+  /* Endanflug ab JA430. Die 2114 ft über der Schwelle sind Platzhöhe 2064 plus die
+     veröffentlichten 50 ft Schwellenüberflughöhe; der Strich FIMPE→RW06 ist damit die
+     veröffentlichte 3,0-Grad-Bahn (nachgerechnet 3,01 Grad).
+
+     Die Bahn läuft weiter bis zum Aufsetzpunkt: wer mit 50 ft über der Schwelle auf 3,0 Grad
+     liegt, setzt 291 m dahinter auf (50 ft / tan 3° = 954 ft = 291 m). Das ist gerechnet und
+     trifft den üblichen Aufsetzbereich, steht aber so nicht im Blatt.
+
+     Für die 24 habe ich keine Verfahrenstabelle, nur die Anflugkarte. Dort sind dieselben
+     50 ft Schwellenüberflughöhe angenommen, damit beide Bahnen exakt 3,0 Grad ergeben; meine
+     Rechnung aus der Karte hatte 2110 statt 2114 ft, also 4 ft Unterschied. Sollte die 24
+     eine andere Überflughöhe haben, stimmt dieser Strich um ein paar Fuß nicht. */
   { id: 'RNP RWY 06', art: 'rnp', pts: [
     { n: 'JA430', lat: 47.899472, lon: 10.015436, ft: 4000, txt: '4000+' },
     { n: 'FIMPE', lat: 47.933400, lon: 10.100306, ft: 4000, txt: '4000+' },
-    { n: 'RW06', lat: 47.983306, lon: 10.225636, ft: 2114, txt: '−3,0° · TCH 50 ft' }] },
+    { n: 'RW06', lat: 47.983306, lon: 10.225636, ft: 2114, txt: '−3,0° · TCH 50 ft' },
+    { n: 'Aufsetzpunkt', lat: 47.984641, lon: 10.228996, ft: 2064 }] },
   { id: 'RNP 06 ab ALG', art: 'trans', pts: [
     { n: 'ALG', lat: 47.997381, lon: 10.262189, ft: 6000, txt: '6000+' },
     { n: 'JA555', lat: 47.847669, lon: 10.176178, ft: 6000, txt: '6000+' },
@@ -7684,6 +7719,7 @@ function initMap() {
   state.routeLayer = L.layerGroup().addTo(state.map);
   state.gpsLayer = L.layerGroup().addTo(state.map);
   state.map.on('zoomend', drawAirports);
+  state.map.on('moveend', drawAirports);   // der Ausschnitt entscheidet mit, was gezeichnet wird
   state.map.on('moveend', drawFreqLabels);
   state.map.on('moveend', () => {
     const c0 = state.map.getCenter();
@@ -8069,6 +8105,11 @@ function drawFreqLabels() {
 // Abstand eines Flugplatzes zur aktuellen Route (km). Reduzierte Streckenpunkte und Bounding-Box
 // werden je Route einmal gebildet und zwischengespeichert, damit das Neuzeichnen schnell bleibt.
 const APT_NEAR_KM = 15;   // „in der Nähe der Route": mögliche Ausweich-/Zwischenplätze
+/* Höchstens so viele Marker auf einmal, und nur im Bildausschnitt. Ohne das zeichnete die Karte
+   jeden Platz der Liste — nach dem weltweiten Nachladen über 19 000 Kreise, jeder mit Tooltip
+   und Klickbehandlung. Dabei blieb die Kartenansicht stehen und wirkte leer (27.12.2026).
+   Plätze nahe der Strecke sind ausgenommen: die gehören ins Bild, auch herausgezoomt. */
+const APT_MAX_MARKER = 1500;
 function routeAirportDistKm(a) {
   const r = state.route;
   if (!r || !r.samples || !r.samples.length) return Infinity;
@@ -8091,11 +8132,15 @@ function drawAirports() {
   state.airLayer.clearLayers();
   state.airShown = [];
   const showSmall = state.map.getZoom() >= 9;
+  const box = state.map.getBounds().pad(0.3);   // etwas über den Rand hinaus, fürs Verschieben
   const near = [];
+  let marker = 0;
   for (const a of state.airList) {
     if (!AIRPORT_TYPES.has(a.type)) continue;
     if (routeAirportDistKm(a) <= APT_NEAR_KM) { near.push(a); state.airShown.push(a); continue; }   // hervorgehobene zuletzt (oben) zeichnen
     if (a.type === 'small_airport' && !showSmall) continue;
+    if (!box.contains([a.lat, a.lon]) || marker >= APT_MAX_MARKER) continue;
+    marker++;
     state.airShown.push(a);
     L.circleMarker([a.lat, a.lon], {
       renderer: state.canvasRenderer, radius: 3, weight: 1, color: '#a9bcd9', fillColor: '#2b3a57', fillOpacity: 0.9,
