@@ -337,6 +337,21 @@
     .legs th:first-child, .legs td:first-child { text-align: left; }
     .legs .legnote { color: var(--muted); margin-top: 4px; }
     .legs button { margin-top: 6px; }
+    /* Ausweichplätze: untereinander, jede Zeile mit Frequenzen — im Flug liest man eine Liste,
+       keine Punktwolke auf der Karte. */
+    .alts { font-size: 12.5px; margin: 4px 0 6px; }
+    .altrow { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
+      padding: 7px 8px; min-height: 38px; border: 0; border-bottom: 1px solid var(--line);
+      background: none; color: inherit; font: inherit; cursor: pointer; }
+    .altrow:hover, .altrow:focus-visible { background: var(--rowhov, rgba(127,170,255,.12)); }
+    .altrow:last-child { border-bottom: 0; }
+    .altrow .ac { font-weight: 700; min-width: 4.2em; color: var(--acc, #ffb55c); }
+    .altrow .an { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .altrow .ad { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .altrow .af { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+    .altnote { color: var(--muted); font-size: 11.5px; padding: 6px 8px 0; }
+    .rpp-label { color: #ffd98a; font-weight: 600; font-size: 10.5px; }
+    .rpp-label.frei { color: #cbb089; font-weight: 500; }
     .legs .legsug { margin-top: 6px; }
       /* Hellmodus (von der App gesetzt): dunkle Flächen und helle Schrift umstellen */
     html.light button:not(.on):not([aria-pressed=true]):not(.routedone):not(.primary):not(.data-fresh):not(.data-stale):not(.fsbtn):not(.safetyclose):not(.helpclose):not(.legendtab):not(.vtab),
@@ -717,6 +732,10 @@
     <summary><span id="legsSum">Strecke und Export</span></summary>
     <div class="legs" id="legs" hidden></div>
   </details>
+  <details class="fold" id="altFold" data-v="map" hidden>
+    <summary><span id="altSum">Ausweichplätze</span></summary>
+    <div class="alts" id="altBox"></div>
+  </details>
   <details class="fold" id="ntFold" data-v="map" hidden>
     <summary><span id="ntHead">NOTAMs der Strecke</span></summary>
     <div id="ntBox"></div>
@@ -725,19 +744,18 @@
     <summary>Flugdaten im Überblick</summary>
     <div id="info"></div>
   </details>
-  <details class="fold" data-v="map">
-    <summary>Route als Text eingeben</summary>
-    <div class="row">
-      <input id="route" type="text" placeholder="Start und Ziel" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Route aus ICAO-Codes oder Koordinaten">
-      <button id="go" class="primary" type="button">Route</button>
-    </div>
-  </details>
+  <!-- Die sichtbare Texteingabe ist weg: Strecken baut man über die Suche und die Karte,
+       das Tippen von ICAO-Codes war doppelt gemoppelt. Feld und Knopf bleiben unsichtbar
+       bestehen, weil el.route.value im Code die Strecke als Text hält und an sieben Stellen
+       gelesen und geschrieben wird; ein Entfernen hätte die Streckenlogik zerrissen. -->
+  <input id="route" type="hidden" aria-hidden="true">
+  <button id="go" type="button" hidden aria-hidden="true" tabindex="-1"></button>
   <details class="hint fold">
     <summary>Hinweis</summary>
     <p data-for="map" id="mapHint"></p>
     <p data-for="xs">1 Sekunde auf eine Stelle im Querschnitt drücken: Gefahren (Gewitter, Vereisung, Niederschlag, Windscherung, Wolken, Sicht), Wetter auf deiner Flughöhe, Lufträume und amtliche Warnungen. Kurz auf einen Luftraum tippen zeigt seine Kurzinfo. Die Route änderst du unter „Karte“.</p>
     <p data-for="3d">Ein kleines Flugzeug zeigt deine Position in Flugrichtung. Kamera fliegt die Strecke auf Plan-Höhe ab. <b>Flugmodus:</b> Klick oben auf „GPS an“ – dann folgt die Synthetic Vision deiner GPS-Position und deiner <b>echten GPS-Höhe</b> gegenüber dem Gelände (Höhe und AGL im HUD). Gelände: 15 km links und rechts der Strecke hochauflösend (ca. 3 m, nach Klick auf „Wetter“), sonst Höhenmodell. Städte und Flugplätze sind beschriftet. Wolken aus den Wetterdaten – mit „Wolken“ ein-/ausblendbar, so wie man sie im Flug erwartet (Basis/Obergrenze aus dem Modell). Niederschlag wird flächig dort gezeigt, wo er ist: Regen blau, Schnee weiß, Hagel gelb, Gewitter als Blitz, Vereisung als dunkelblaue Schneeflocke (Schätzung); Nebel als Band entlang der Strecke. Lufträume als Wände (mit openAIP-Schlüssel und eingeschalteten Lufträumen). Im Flugmodus kommen Fahrt (GS) und Höhe aus dem GPS; <b>Querneigung, Längsneigung und Kompasskurs</b> aus dem Lagesensor des Geräts (Freigabe beim Einschalten). Beim Einschalten gilt deine Haltung des Geräts als gerade, mit <b>„Horizont 0"</b> stellst du sie neu ein. Der Kurs oben zeigt die Quelle (GPS/MAG/RTE). Je nach Einbaulage kann die Lage abweichen – kein Ersatz für Bordinstrumente. GPS-Höhe ist geometrisch und kann von der barometrischen Höhe abweichen.</p>
-    <p>Hilfsmittel für die Planung, kein offizielles Briefing. Vor dem Flug immer das amtliche Briefing und die NOTAM prüfen.<br>Wetter: Deutscher Wetterdienst (DWD), ICON-D2 · Bewölkung je Höhe: ICON-D2 (DWD Open Data), bei älteren Datenpaketen Live-Bewölkung über Open-Meteo (open-meteo.com, CC BY 4.0) · Flugplätze: OurAirports · Gelände: Copernicus DEM GLO-30 © DLR und Airbus, hochauflösend Mapterhorn (mapterhorn.com/attribution) · Orte: GeoNames (CC BY 4.0) · Karte: OpenTopoMap, OpenStreetMap · Lufträume und Funkfrequenzen: open flightmaps (public license) · IFR-Wegpunkte: OpenNav (opennav.com) · GAFOR-Routen: hubair.de (nicht zur Navigation) · Webcam-Links: flyalps.de (AT), jetag.ch (CH) · Luftfahrtkarte: openAIP (eigener Schlüssel, nicht kommerziell lizenziert). Die Karte braucht Internet. Außerhalb von 43–49° N und 4–18° O arbeitet die App ohne Wetter: Gelände kommt dann von Mapterhorn, Orte von OpenStreetMap (ODbL) über Overpass, Flugplätze auf Wunsch aus der weltweiten OurAirports-Liste.<br>Flugkategorie ist eine Schätzung aus der Modell-Wolkenbasis. Nebel, Niederschlag und Gewitter kommen aus dem Wettercode des Modells; die Sichtweite ist eine grobe Schätzung, das Modell liefert keine Sicht.</p>
+    <p>Hilfsmittel für die Planung, kein offizielles Briefing. Vor dem Flug immer das amtliche Briefing und die NOTAM prüfen.<br>Wetter: Deutscher Wetterdienst (DWD), ICON-D2 · Bewölkung je Höhe: ICON-D2 (DWD Open Data), bei älteren Datenpaketen Live-Bewölkung über Open-Meteo (open-meteo.com, CC BY 4.0) · Flugplätze: OurAirports · Gelände: Copernicus DEM GLO-30 © DLR und Airbus, hochauflösend Mapterhorn (mapterhorn.com/attribution) · Orte: GeoNames (CC BY 4.0) · Karte: OpenTopoMap, OpenStreetMap · Lufträume und Funkfrequenzen: open flightmaps (public license) · IFR-Wegpunkte: OpenNav (opennav.com) · VFR-Meldepunkte: CUP-Datei (SeeYou-Format), Zuordnung zum Flugplatz gerechnet über den nächstgelegenen Platz (OurAirports) — nicht amtlich, maßgeblich ist die AIP VFR; ab Zoom 10 sichtbar, Antippen setzt sie in die Route · GAFOR-Routen: hubair.de (nicht zur Navigation) · Webcam-Links: flyalps.de (AT), jetag.ch (CH) · Luftfahrtkarte: openAIP (eigener Schlüssel, nicht kommerziell lizenziert). Die Karte braucht Internet. Beim „Wetter laden“ wählst du das Gebiet: <b>Alpen</b> (43–49° N, 4–18° O), <b>D-A-CH</b> (43–57,5° N, 0–18° O) oder <b>Europa</b> (35–60° N, 10° W–30° O). Alpen und D-A-CH sind reines ICON-D2 (2,2 km); bei Europa kommen die Werte außerhalb des ICON-D2-Gebiets aus ICON-EU (6,9 km, bodennah erst ab 477 m) und das Gitter ist gröber — an der Grenze wechselt die Auflösung sichtbar. Außerhalb des gewählten Gebiets arbeitet die App ohne Wetter: Gelände kommt dann von Mapterhorn, Orte von OpenStreetMap (ODbL) über Overpass, Flugplätze auf Wunsch aus der weltweiten OurAirports-Liste.<br>Flugkategorie ist eine Schätzung aus der Modell-Wolkenbasis. Nebel, Niederschlag und Gewitter kommen aus dem Wettercode des Modells; die Sichtweite ist eine grobe Schätzung, das Modell liefert keine Sicht.</p>
   </details>
 </main>
 
@@ -879,6 +897,7 @@ const el = {
   tas: $('tas'), alt: $('alt'), mode: $('mode'), base: $('base'), oaWrap: $('oaWrap'), oaKey: $('oaKey'), oaSave: $('oaSave'),
   gps: $('gps'), refresh: $('refresh'), layers: $('layers'), steps: $('steps'), chart: $('chart'),
   legendBtn: $('legendBtn'), legend: $('legend'), status: $('status'), info: $('info'), mapEl: $('map'),
+  altFold: $('altFold'), altSum: $('altSum'), altBox: $('altBox'),
   wxBrief: $('wxBrief'), wxOut: $('wxOut'),
 };
 
@@ -1020,6 +1039,15 @@ async function kvSet(key, value) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('kv', 'readwrite');
     tx.objectStore('kv').put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+async function kvDel(key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('kv', 'readwrite');
+    tx.objectStore('kv').delete(key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -1613,7 +1641,47 @@ async function ladeAusOrte(route, randKm = 30) {
   } catch (_) { return 0; }
 }
 
-const DATA_BASE = 'https://alexott1977.github.io/querschnitt-app/data/';
+/* ---------- Wettergebiete ----------
+   Drei Zuschnitte zur Wahl. Der Zuschnitt ist unsere Wahl, nicht die Grenze des Modells:
+   ICON-D2 reicht ausgemessen von 43,04 bis 58,16 Grad Nord und von -4,16 bis 20,54 Grad Ost.
+   "Alpen" bleibt bewusst direkt unter data/ liegen, damit ältere Stände der App, die nichts
+   von den anderen Gebieten wissen, ihr Paket weiterhin dort finden.
+   Dargestellt wird in allen drei Fällen gleich; nur Ausschnitt und Maschenweite ändern sich. */
+const WX_BASIS = 'https://alexott1977.github.io/querschnitt-app/data/';
+const WX_GEBIETE = [
+  { key: 'alpen', name: 'Alpen', ordner: '',
+    hint: '43–49° N, 4–18° O · ICON-D2 2,2 km · 34 MB' },
+  { key: 'dach', name: 'D-A-CH', ordner: 'dach/',
+    hint: '43–57,5° N, 0–18° O · ICON-D2 2,2 km · 110 MB' },
+  { key: 'eu', name: 'Europa', ordner: 'eu/',
+    hint: '35–60° N, 10° W–30° O · außerhalb ICON-D2 dann ICON-EU · gröber, 70 MB' },
+];
+function wxGebiet() {
+  const k = localStorage.getItem('querschnitt.wxGebiet');
+  return WX_GEBIETE.find((g) => g.key === k) || WX_GEBIETE[0];
+}
+// Adresse des gewählten Gebiets. Als Funktion, nicht als fester Wert: die Wahl ändert sich im Betrieb.
+function dataBase() { return WX_BASIS + wxGebiet().ordner; }
+/* Vor dem Laden fragen, welches Gebiet. Bei einem Wechsel müssen Paket und Planungsdaten im Gerät
+   weg: sie gehören zum alten Zuschnitt, und ein altes Paket mit neuem Manifest ergäbe Unsinn. */
+async function frageWxGebiet() {
+  const jetzt = wxGebiet();
+  const wahl = await askChoice(
+    'Für welches Gebiet soll das Wetter geladen werden?',
+    WX_GEBIETE.map((g) => ({
+      label: g.name + (g.key === jetzt.key ? ' ✓' : ''), hint: g.hint, value: g.key,
+      primary: g.key === jetzt.key,
+    })), 'Abbrechen');
+  if (!wahl) return false;
+  if (wahl !== jetzt.key) {
+    localStorage.setItem('querschnitt.wxGebiet', wahl);
+    await Promise.all([kvDel('pack'), kvDel('plan')]).catch(() => {});
+    state.manifest = null;
+    state.pack = null;
+    setStatus(`Gebiet gewechselt auf ${WX_GEBIETE.find((g) => g.key === wahl).name}. Das Wetter wird neu geladen.`);
+  }
+  return true;
+}
 // Bricht ab, wenn der Server zu lange schweigt: sonst wartet die App ohne Ende
 function inTime(promise, ms, text) {
   let t;
@@ -1624,7 +1692,7 @@ async function fetchRemoteManifest(signal) {
   for (let n = 0; n < 2 && !(signal && signal.aborted); n++) {
     try {
       // v: eigener Abruf, damit kein Zwischenspeicher den alten Stand liefert
-      const r = await inTime(fetch(`${DATA_BASE}manifest.json?v=${Date.now()}`, { cache: 'no-store', signal }), 15e3, 'Der Wetterserver antwortet nicht.');
+      const r = await inTime(fetch(`${dataBase()}manifest.json?v=${Date.now()}`, { cache: 'no-store', signal }), 15e3, 'Der Wetterserver antwortet nicht.');
       if (r.ok) return await inTime(r.json(), 15e3, 'Der Wetterserver antwortet nicht.');
       state.net.why = `Der Wetterserver meldet Fehler ${r.status}.`;
     } catch (e) { state.net.why = errText(e); }
@@ -1632,7 +1700,7 @@ async function fetchRemoteManifest(signal) {
   return null;
 }
 // Adresse des Pakets: Jedes hat einen eigenen Namen, denn der Server hält Dateien bis zu 10 min im Zwischenspeicher und beachtet ?v=… nicht
-const packUrl = (m) => DATA_BASE + (/^pack-[0-9TZ]+\.bin\.gz$/.test(m.pack || '') ? m.pack : 'pack.bin.gz');
+const packUrl = (m) => dataBase() + (/^pack-[0-9TZ]+\.bin\.gz$/.test(m.pack || '') ? m.pack : 'pack.bin.gz');
 const PACK_LATE = 'Auf dem Server wird gerade neues Wetter veröffentlicht. Das dauert bis zu zehn Minuten.';
 // Gehören Paket und Verzeichnis zusammen? Das Paket trägt seine Bauzeit im gzip-Kopf, wenige Sekunden vor „generated".
 function packFits(manifest, first) {
@@ -1685,7 +1753,7 @@ async function loadPlan() {
     if (pack) plan = planOf(pack);
     else {
       setStatus('Lade Flugplätze …');
-      const [m, a] = await Promise.all(['manifest.json', 'airports.json'].map((f) => fetch(DATA_BASE + f, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
+      const [m, a] = await Promise.all(['manifest.json', 'airports.json'].map((f) => fetch(dataBase() + f, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
       if (!m || !a) throw new Error('Flugplätze konnten nicht geladen werden. Bitte einmal mit Internetverbindung öffnen.');
       plan = { manifest: m, airports: a, fetchedAt: null };
     }
@@ -1735,7 +1803,7 @@ async function refreshPack(net = false, force = false) {
       show(0);
       const [parts, airports] = await Promise.all([
         fetchParts(packUrl(remote), show, ctl.signal, (b) => { if (!packFits(remote, b)) throw new Error(PACK_LATE); }).catch((e) => { throw e.status === 404 ? new Error(PACK_LATE) : e; }),
-        fetch(DATA_BASE + 'airports.json', { cache: 'no-cache', signal: ctl.signal }).then((r) => { if (!r.ok) throw new Error('Download des Datenpakets fehlgeschlagen.'); return r.json(); }),
+        fetch(dataBase() + 'airports.json', { cache: 'no-cache', signal: ctl.signal }).then((r) => { if (!r.ok) throw new Error('Download des Datenpakets fehlgeschlagen.'); return r.json(); }),
       ]);
       loadBar('Wetterdaten werden ausgepackt …');
       entry = { manifest: remote, bytes: await gunzip(parts), airports, fetchedAt: Date.now() };
@@ -2206,6 +2274,7 @@ function showTokens(tokens) {
   if (ll) drawDraftPoint(ll.lat, ll.lon);
   if (state.airLayer) drawAirports();
   drawNavaids();
+  drawMeldePkte();
 }
 
 // Strecke und Wegpunkte für die umgebende App ablegen. Gleiche Herkunft, also derselbe
@@ -3887,6 +3956,72 @@ function drawNavaids() {
     L.circleMarker([n.lat, n.lon], { renderer: state.pointRenderer, radius: 14, stroke: false, fillOpacity: 0, bubblingMouseEvents: false })
       .on('click', () => pickPoint(navToken(n)))
       .addTo(state.navLayer);
+  }
+}
+
+/* ---------- VFR-Meldepunkte (Deutschland) ----------
+   336 Punkte aus einer CUP-Datei (SeeYou-Format). Die Datei nennt NICHT, zu welchem Flugplatz
+   ein Punkt gehört, und die Namen wiederholen sich: „SIERRA" kommt 31-mal vor, 272 von 336
+   Namen sind für sich allein mehrdeutig. Deshalb ist jedem Punkt beim Einlesen der NÄCHSTE
+   Flugplatz zugeordnet worden (OurAirports, DE und Nachbarn). Nachgemessen: Median 7,7 km,
+   keiner weiter als 18,7 km, und Platz+Name ist damit eindeutig.
+   Diese Zuordnung ist gerechnet, nicht amtlich — bei zwei dicht beieinander liegenden Plätzen
+   kann sie danebengreifen. Deshalb steht der Platz nur als Zusatz am Punkt, und im Hinweis
+   steht, woher sie kommt. Maßgeblich bleibt die AIP VFR.
+   Ab Zoom 10 sichtbar, wie kleine Flugplätze: 336 Schilder auf einmal wären unlesbar. */
+let meldePkte = null, meldeLaeuft = null;
+const RPP_ZOOM = 10;        // darunter zu dicht
+async function ladeMeldePkte() {
+  if (meldePkte) return meldePkte;
+  if (meldeLaeuft) return meldeLaeuft;
+  meldeLaeuft = (async () => {
+    try {
+      const gespeichert = await kvGet('meldepunkte').catch(() => null);
+      if (gespeichert && gespeichert.length) { meldePkte = gespeichert; return meldePkte; }
+      const r = await fetch('meldepunkte.json', { cache: 'no-cache' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      meldePkte = Array.isArray(d.pkte) ? d.pkte : [];
+      kvSet('meldepunkte', meldePkte).catch(() => {});
+      return meldePkte;
+    } catch (e) {
+      console.warn('Meldepunkte nicht geladen:', e.message);
+      meldePkte = [];
+      return meldePkte;
+    } finally { meldeLaeuft = null; }
+  })();
+  return meldeLaeuft;
+}
+// Token und Anzeigename, genau wie bei den Funkfeuern: ein Koordinatenpunkt mit Namen
+function meldeToken(p) {
+  const tok = coordToken(p.lat, p.lon);
+  ptNames[tok] = cleanName(`${p.ap} ${p.n}`);
+  return tok;
+}
+function drawMeldePkte() {
+  if (!state.map) return;
+  if (!state.rppLayer) state.rppLayer = L.layerGroup().addTo(state.map);
+  state.rppLayer.clearLayers();
+  state.rppShown = [];
+  if (state.map.getZoom() < RPP_ZOOM) return;
+  if (!meldePkte) { ladeMeldePkte().then(() => { if (state.map) drawMeldePkte(); }); return; }
+  const b = state.map.getBounds().pad(0.2);
+  const liste = meldePkte.filter((p) => b.contains([p.lat, p.lon]));
+  state.rppShown = liste;
+  for (const p of liste) {
+    // Pflichtmeldepunkt gefüllt, freiwilliger offen — so steht es auch in der Karte
+    L.circleMarker([p.lat, p.lon], {
+      renderer: state.pointRenderer, radius: 4.5, color: '#ffd98a', weight: 2,
+      fillColor: p.p ? '#ffd98a' : '#141d33', fillOpacity: 1, interactive: false,
+    }).bindTooltip(escHtml(p.n), {
+      permanent: true, direction: 'right', className: `rpp-label${p.p ? '' : ' frei'}`, offset: [8, 0],
+    }).addTo(state.rppLayer);
+    L.circleMarker([p.lat, p.lon], {
+      renderer: state.pointRenderer, radius: 14, stroke: false, fillOpacity: 0, bubblingMouseEvents: false,
+    }).on('click', () => pickPoint(meldeToken(p)))
+      .bindTooltip(`${escHtml(p.n)} · ${escHtml(p.ap)}${p.m != null ? ' · ' + fmtInt(p.m) + ' m' : ''}`
+        + (p.p ? ' · Pflichtmeldepunkt' : ' · kein Pflichtmeldepunkt'))
+      .addTo(state.rppLayer);
   }
 }
 
@@ -7720,6 +7855,8 @@ function initMap() {
   state.gpsLayer = L.layerGroup().addTo(state.map);
   state.map.on('zoomend', drawAirports);
   state.map.on('moveend', drawAirports);   // der Ausschnitt entscheidet mit, was gezeichnet wird
+  state.map.on('zoomend', drawMeldePkte);
+  state.map.on('moveend', drawMeldePkte);
   state.map.on('moveend', drawFreqLabels);
   state.map.on('moveend', () => {
     const c0 = state.map.getCenter();
@@ -8160,6 +8297,7 @@ function drawAirports() {
   }
   state.airNear = new Set(near);
   drawFreqLabels();
+  zeigeAusweich();
 }
 
 // Position eines Tokens (ICAO oder Koordinate), falls bekannt – für die Einfügestelle in der Route.
@@ -8205,6 +8343,63 @@ function addRoutePoint(tok) {
       : `${name} zwischen Start und Ziel eingefügt.`);
 }
 function addAirport(code) { pickPoint(code); }
+
+/* Ausweichplätze als Liste: dieselben Plätze, die auf der Karte orange sind (bis APT_NEAR_KM
+   neben der Strecke), untereinander mit Entfernung, Höhe und Funkfrequenzen. Im Flug liest man
+   eine Liste; auf der Karte muss man sie suchen und antippen. Ein Tippen zeigt den Platz auf
+   der Karte. Die Frequenzen kommen aus open flightmaps, dieselbe Quelle wie die Schilder. */
+function zeigeAusweich() {
+  if (!el.altBox || !el.altFold) return;
+  const near = state.airNear;
+  if (!near || !near.size || !state.route) {
+    el.altFold.hidden = true;
+    el.altBox.textContent = '';
+    return;
+  }
+  const liste = [...near]
+    .map((a) => ({ a, km: routeAirportDistKm(a) }))
+    .filter((x) => Number.isFinite(x.km))
+    .sort((x, y) => x.km - y.km);
+  if (!liste.length) { el.altFold.hidden = true; el.altBox.textContent = ''; return; }
+  const aufDerRoute = new Set((state.route.codes || []).map((c) => String(c).toUpperCase()));
+  el.altFold.hidden = false;
+  el.altSum.textContent = `Ausweichplätze (${liste.length})`;
+  el.altBox.textContent = '';
+  for (const { a, km } of liste) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'altrow';
+    const code = document.createElement('span');
+    code.className = 'ac';
+    code.textContent = a.code;
+    const name = document.createElement('span');
+    name.className = 'an';
+    const istRoute = aufDerRoute.has(String(a.code).toUpperCase());
+    name.textContent = (a.name || '') + (istRoute ? ' · auf der Route' : '');
+    const f = apFreqText(a.code, 4);
+    if (f) {
+      const fq = document.createElement('span');
+      fq.className = 'af';
+      fq.textContent = f;
+      name.appendChild(fq);
+    }
+    const d = document.createElement('span');
+    d.className = 'ad';
+    const ft = Number.isFinite(a.elev_ft) ? `${fmtInt(a.elev_ft)} ft` : '';
+    d.textContent = `${km < 10 ? fmtNum(km, 1) : fmtInt(km)} km${ft ? ' · ' + ft : ''}`;
+    b.append(code, name, d);
+    b.addEventListener('click', () => {
+      if (state.map) state.map.setView([a.lat, a.lon], Math.max(state.map.getZoom(), 10));
+      setStatus(`${a.code}${a.name ? ' · ' + a.name : ''}${f ? ' · ' + f : ''}`);
+    });
+    el.altBox.appendChild(b);
+  }
+  const n = document.createElement('div');
+  n.className = 'altnote';
+  n.textContent = `Plätze bis ${APT_NEAR_KM} km neben der Strecke. Frequenzen aus open flightmaps — `
+    + 'vor dem Flug gegen die amtliche AIP und die NOTAM prüfen.';
+  el.altBox.appendChild(n);
+}
 
 /* ---------- Angetippter Punkt oder GAFOR-Strecke ----------
    Start und Ziel setzt ein Tipp direkt. Beim Planen kommt auch jeder weitere Punkt ohne Rückfrage zwischen Start und
@@ -8293,6 +8488,7 @@ function routeTargetNear(latlng, px = TAP_PX) {
     if (d <= bd) { bd = d; best = make; }
   };
   for (const n of state.navShown || []) test(n, () => navToken(n));
+  for (const p of state.rppShown || []) test({ ...p, ident: `${p.ap} ${p.n}` }, () => meldeToken(p));
   for (const a of state.airShown || []) test(a, () => a.code);
   if (!best) return null;
   const tok = best();
@@ -9879,6 +10075,7 @@ async function finishRoute() {
     askChoice('Kein Internet: Es gilt weiter das gespeicherte Wetter.', [], 'OK');
     return;
   }
+  if (!(await frageWxGebiet())) return;   // abgebrochen: nichts laden, nichts ändern
   n.loading = true;
   n.note = '';
   updateRouteUi();
@@ -9982,7 +10179,7 @@ async function loadSigmets(fresh) {
   _sigCache = null;
   try {
     const v = (state.manifest && state.manifest.run) ? encodeURIComponent(state.manifest.run) : Date.now();
-    const r = await fetch(DATA_BASE + 'sigmet.json?v=' + v, { cache: 'no-store' });
+    const r = await fetch(dataBase() + 'sigmet.json?v=' + v, { cache: 'no-store' });
     if (!r.ok) return r.status === 404 ? false : null;
     _sigCache = await r.json();
   } catch (e) { return null; }   // nicht erreichbar
