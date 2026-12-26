@@ -161,8 +161,9 @@
     .v3lab.cl { color: #bfeaff; font-weight: 700; font-size: 11px; }
     .v3lab.as { color: #cfe8ff; font-weight: 600; }
     .v3lab.apr { color: #ff7ad0; font-weight: 700; font-size: 11px; }
+    .v3lab.wp { color: #9fd2ff; font-weight: 600; font-size: 10px; }
     /* In der Synthetic Vision nur Luftraum-Labels zeigen (Orte/Wolken ausblenden) */
-    .v3labels.svmode .v3lab:not(.as):not(.apr) { display: none; }
+    .v3labels.svmode .v3lab:not(.as):not(.apr):not(.wp) { display: none; }
     /* …es sei denn, „Orte & Plätze" ist an: dann Städte und Flugplätze wieder zeigen */
     .v3labels.svmode.svplaces .v3lab.city, .v3labels.svmode.svplaces .v3lab.ap { display: block; }
     .elev { touch-action: pan-y; display: block; width: 100%; height: 180px; margin-top: 10px; border-radius: 12px; background: #070d1c; border: 1px solid var(--line); }
@@ -243,6 +244,11 @@
     body:not([data-view="map"]) .routeedit { display: none; }
     .routeline { margin: 4px 4px 2px; font-size: 13px; color: var(--muted); }
     .routeline b { color: var(--text); }
+    /* „Gelände: grob“ schaltet die Geländequalität um, ist also ein Knopf und kein Verweis.
+       Als unterstrichener Text war nicht zu erkennen, dass man darauf tippen kann. */
+    .routeline .terrbtn { margin-left: 8px; padding: 6px 11px; font-size: 12.5px; font-weight: 600;
+      min-height: 32px; color: #cfe3ff; border-color: #44598f; vertical-align: middle; }
+    .routeline .terrbtn:hover { background: #1b2b50; }
     body[data-view="map"] .routeline, body.noroute .routeline { display: none; }
     details.hint > summary { cursor: pointer; padding: 10px 2px; font-size: 13px; font-weight: 700; color: var(--muted); }
     details.hint > p { margin: 0 0 8px; }
@@ -731,7 +737,7 @@
     <p data-for="map" id="mapHint"></p>
     <p data-for="xs">1 Sekunde auf eine Stelle im Querschnitt drücken: Gefahren (Gewitter, Vereisung, Niederschlag, Windscherung, Wolken, Sicht), Wetter auf deiner Flughöhe, Lufträume und amtliche Warnungen. Kurz auf einen Luftraum tippen zeigt seine Kurzinfo. Die Route änderst du unter „Karte“.</p>
     <p data-for="3d">Ein kleines Flugzeug zeigt deine Position in Flugrichtung. Kamera fliegt die Strecke auf Plan-Höhe ab. <b>Flugmodus:</b> Klick oben auf „GPS an“ – dann folgt die Synthetic Vision deiner GPS-Position und deiner <b>echten GPS-Höhe</b> gegenüber dem Gelände (Höhe und AGL im HUD). Gelände: 15 km links und rechts der Strecke hochauflösend (ca. 3 m, nach Klick auf „Wetter“), sonst Höhenmodell. Städte und Flugplätze sind beschriftet. Wolken aus den Wetterdaten – mit „Wolken“ ein-/ausblendbar, so wie man sie im Flug erwartet (Basis/Obergrenze aus dem Modell). Niederschlag wird flächig dort gezeigt, wo er ist: Regen blau, Schnee weiß, Hagel gelb, Gewitter als Blitz, Vereisung als dunkelblaue Schneeflocke (Schätzung); Nebel als Band entlang der Strecke. Lufträume als Wände (mit openAIP-Schlüssel und eingeschalteten Lufträumen). Im Flugmodus kommen Fahrt (GS) und Höhe aus dem GPS; <b>Querneigung, Längsneigung und Kompasskurs</b> aus dem Lagesensor des Geräts (Freigabe beim Einschalten). Beim Einschalten gilt deine Haltung des Geräts als gerade, mit <b>„Horizont 0"</b> stellst du sie neu ein. Der Kurs oben zeigt die Quelle (GPS/MAG/RTE). Je nach Einbaulage kann die Lage abweichen – kein Ersatz für Bordinstrumente. GPS-Höhe ist geometrisch und kann von der barometrischen Höhe abweichen.</p>
-    <p>Hilfsmittel für die Planung, kein offizielles Briefing. Vor dem Flug immer das amtliche Briefing und die NOTAM prüfen.<br>Wetter: Deutscher Wetterdienst (DWD), ICON-D2 · Bewölkung je Höhe: ICON-D2 (DWD Open Data), bei älteren Datenpaketen Live-Bewölkung über Open-Meteo (open-meteo.com, CC BY 4.0) · Flugplätze: OurAirports · Gelände: Copernicus DEM GLO-30 © DLR und Airbus, hochauflösend Mapterhorn (mapterhorn.com/attribution) · Orte: GeoNames (CC BY 4.0) · Karte: OpenTopoMap, OpenStreetMap · Lufträume und Funkfrequenzen: open flightmaps (public license) · GAFOR-Routen: hubair.de (nicht zur Navigation) · Webcam-Links: flyalps.de (AT), jetag.ch (CH) · Luftfahrtkarte: openAIP (eigener Schlüssel, nicht kommerziell lizenziert). Die Karte braucht Internet. Außerhalb von 43–49° N und 4–18° O arbeitet die App ohne Wetter: Gelände kommt dann von Mapterhorn, Orte von OpenStreetMap (ODbL) über Overpass, Flugplätze auf Wunsch aus der weltweiten OurAirports-Liste.<br>Flugkategorie ist eine Schätzung aus der Modell-Wolkenbasis. Nebel, Niederschlag und Gewitter kommen aus dem Wettercode des Modells; die Sichtweite ist eine grobe Schätzung, das Modell liefert keine Sicht.</p>
+    <p>Hilfsmittel für die Planung, kein offizielles Briefing. Vor dem Flug immer das amtliche Briefing und die NOTAM prüfen.<br>Wetter: Deutscher Wetterdienst (DWD), ICON-D2 · Bewölkung je Höhe: ICON-D2 (DWD Open Data), bei älteren Datenpaketen Live-Bewölkung über Open-Meteo (open-meteo.com, CC BY 4.0) · Flugplätze: OurAirports · Gelände: Copernicus DEM GLO-30 © DLR und Airbus, hochauflösend Mapterhorn (mapterhorn.com/attribution) · Orte: GeoNames (CC BY 4.0) · Karte: OpenTopoMap, OpenStreetMap · Lufträume und Funkfrequenzen: open flightmaps (public license) · IFR-Wegpunkte: OpenNav (opennav.com) · GAFOR-Routen: hubair.de (nicht zur Navigation) · Webcam-Links: flyalps.de (AT), jetag.ch (CH) · Luftfahrtkarte: openAIP (eigener Schlüssel, nicht kommerziell lizenziert). Die Karte braucht Internet. Außerhalb von 43–49° N und 4–18° O arbeitet die App ohne Wetter: Gelände kommt dann von Mapterhorn, Orte von OpenStreetMap (ODbL) über Overpass, Flugplätze auf Wunsch aus der weltweiten OurAirports-Liste.<br>Flugkategorie ist eine Schätzung aus der Modell-Wolkenbasis. Nebel, Niederschlag und Gewitter kommen aus dem Wettercode des Modells; die Sichtweite ist eine grobe Schätzung, das Modell liefert keine Sicht.</p>
   </details>
 </main>
 
@@ -1323,7 +1329,7 @@ async function ausGelaendeHolen() {
   const teile = [];
   if (n) teile.push(`${n} Geländekacheln`);
   if (o) teile.push(`${o} Orte`);
-  setStatus(`Außerhalb des Datengebiets nachgeladen: ${teile.join(' und ')}.`);
+  setStatus(`${routeImWx() ? 'Für die Strecke nachgeladen' : 'Außerhalb des Datengebiets nachgeladen'}: ${teile.join(' und ')}.`);
 }
 
 // Kopfzeile: welche Geländequalität gerade gilt
@@ -1568,6 +1574,7 @@ let ausOrteKey = '';   // ausOrte steht oben bei loadPlaces()
 async function ladeAusOrte(route, randKm = 30) {
   const sm = route && route.samples;
   if (!sm || !sm.length || !navigator.onLine) return 0;
+  if (routeImWx()) return 0;   // innerhalb des Gebiets deckt places.json die Orte ab
   let laMin = 90, laMax = -90, loMin = 180, loMax = -180;
   for (const p of sm) {
     if (p.lat < laMin) laMin = p.lat;
@@ -2630,7 +2637,7 @@ function saveRouteFile({ title, EXT, desc, xml, share, then, note = '' }) {
 function renderChips() {
   el.chips.innerHTML = '';
   const rl = document.getElementById('routeLine');
-  rl.innerHTML = state.route ? `<b>${state.route.waypoints.map((w) => escHtml(w.code)).join(' → ')}</b> <button type="button" class="linkbtn">${routeLocked() ? 'Zur Karte' : 'Route ändern'}</button> <button type="button" class="linkbtn" id="terrBtn"></button>` : '';
+  rl.innerHTML = state.route ? `<b>${state.route.waypoints.map((w) => escHtml(w.code)).join(' → ')}</b> <button type="button" class="linkbtn">${routeLocked() ? 'Zur Karte' : 'Route ändern'}</button> <button type="button" class="terrbtn" id="terrBtn"></button>` : '';
   if (state.route) {
     rl.children[1].addEventListener('click', () => setActiveView('map'));
     rl.children[2].addEventListener('click', () => buildHires(true).catch((e) => setStatus(`Gelände: ${errText(e)}`, true)));
@@ -5109,7 +5116,7 @@ function placeLabels3d() {
   const sv = v.labelBox.classList.contains('svmode'), pl = v.labelBox.classList.contains('svplaces');
   for (const L of [...v.labels, ...(v.asLabels || [])]) {
     const k = L.el.classList;
-    if (sv && !k.contains('as') && !k.contains('apr') && !(pl && (k.contains('city') || k.contains('ap')))) continue;   // per CSS ausgeblendet
+    if (sv && !k.contains('as') && !k.contains('apr') && !k.contains('wp') && !(pl && (k.contains('city') || k.contains('ap')))) continue;   // per CSS ausgeblendet
     q.set(L.x, L.g * V3_VEX + 0.01, L.z).project(v.camera);
     const ok = q.z < 1 && Math.abs(q.x) <= 1.05 && Math.abs(q.y) <= 1.05;
     if (!ok) { L.el.style.display = 'none'; continue; }
@@ -6570,8 +6577,16 @@ function addPrecip3d(T, sd, parent) {
    veroeffentlichte Punkt JA438 liegt 84 m neben der Rechnung und trifft die 10,1 DME der Karte
    auf 0,01 NM, und die Gleitweghoehen treffen die Kartenwerte auf 11 ft.
 
-   TUXNE und JA240 stehen auf 6,1 und 8,1 DME IAMW, FIMPE auf 5,9 NM vor der Schwelle 06.
-   Die Hoehen an der Schwelle sind Schwellenhoehe plus TCH 50 ft (06) und RDH 57 ft (24).
+   TUXNE und JA240 stehen auf 6,1 und 8,1 DME IAMW. Die Hoehen an der Schwelle sind
+   Schwellenhoehe plus TCH 50 ft (06) und RDH 57 ft (24).
+
+   Fuer den RNP 06 kommen JA430 (Zwischenanflugpunkt, 4500) und ERTUL (Endanflugpunkt, 4000)
+   mit ihren amtlichen Koordinaten dazu. Beide liegen 5 bzw. 3 m neben der Mittellinie, die aus
+   den beiden Localizern gerechnet ist - eine Gegenprobe, die beides zugleich bestaetigt.
+   ERTUL traegt 26 ft ueber dem 3,00-Grad-Gleitweg, 2 NM liegt 5 ft darueber.
+   JA555 gehoert zu einem Uebergang aus Suedosten und liegt 6 NM neben der Achse; welche Punkte
+   diesen Uebergang in welcher Reihenfolge bilden, steht nur in der Anflugkarte, nicht in den
+   Koordinatentabellen. Deshalb steht JA555 hier als blosse Lage ohne Schenkel.
 
    Darstellung zur Lagebeurteilung, damit man sieht, wo der Instrumentenverkehr herunterkommt.
    Keine Navigationsgrundlage: dafuer gelten die Anflugkarten des Luftfahrthandbuchs. */
@@ -6593,11 +6608,16 @@ const EDJA_APR = [
     { n: 'TUXNE', lat: 48.043829, lon: 10.381225, ft: 4000 },
     { n: 'RWY 24', lat: 47.993800, lon: 10.252020, ft: 2110 }] },
   { id: 'RNP RWY 06', art: 'rnp', pts: [
-    { n: 'FIMPE', lat: 47.932711, lon: 10.098185, ft: 4000 },
+    { n: 'JA430', lat: 47.899472, lon: 10.015436, ft: 4500 },
+    { n: 'ERTUL', lat: 47.933478, lon: 10.100478, ft: 4000 },
     { n: '2 NM', lat: 47.965817, lon: 10.181552, ft: 2770 },
     { n: 'RWY 06', lat: 47.982795, lon: 10.224303, ft: 2129 }] },
 ];
-const EDJA_ALG = { n: 'ALG', lat: 47.997381, lon: 10.262189, ft: 6000 };
+// Punkte ohne gesicherten Streckenverlauf: nur die Lage, kein Schenkel
+const EDJA_PKT = [
+  { n: 'ALG', lat: 47.997381, lon: 10.262189, ft: 6000 },
+  { n: 'JA555', lat: 47.847669, lon: 10.176178, ft: 6000 },
+];
 
 function edjaNah() {
   const sm = (state.route && state.route.samples) || [];
@@ -6608,6 +6628,76 @@ function edjaNah() {
     if (Math.hypot(p.x - e.x, p.z - e.z) <= EDJA_NAH_KM) return true;
   }
   return false;
+}
+
+/* ---------- IFR-Wegpunkte (ifr/waypoints.json) ----------
+   Kenner und Lage der veroeffentlichten Wegpunkte aus Deutschland, der Schweiz, Oesterreich,
+   Frankreich und Italien. Quelle: OpenNav (opennav.com), abgeglichen gegen das Luftfahrthandbuch:
+   ERTUL, JA430, JA438, JA555 und ALOXO stimmen dort auf die letzte veroeffentlichte Stelle.
+
+   Eine Hoehe steht hier bewusst nicht dabei. Ein Wegpunkt hat fuer sich keine: die 4500 ft an
+   JA430 gelten im RNAV-Anflug auf die 06, in einem anderen Verfahren kann derselbe Punkt auf
+   einer anderen Hoehe liegen. Hoehen stehen deshalb nur an den Punkten der Verfahren oben.
+   Die Liste fuehrt ueberwiegend Streckenpunkte; einzelne Terminal-Fixes wie TUXNE, JA240 und
+   JA062 fehlen dort, die stehen oben aus der Anflugkarte. */
+const IFR_WP_NAH_KM = 25;      // nur Punkte so nah an der Strecke
+const IFR_WP_MAX = 140;        // mehr wird unleserlich
+let ifrWp = null, ifrWpLaeuft = null;
+
+async function ladeIfrWp() {
+  if (ifrWp) return ifrWp;
+  if (ifrWpLaeuft) return ifrWpLaeuft;
+  ifrWpLaeuft = (async () => {
+    let d = null;
+    try {
+      const r = await fetch('ifr/waypoints.json', { cache: 'no-cache' });
+      if (r.ok) { d = await r.json(); await kvSet('ifrwp', d).catch(() => {}); }
+    } catch (_) { /* offline */ }
+    if (!d) d = await kvGet('ifrwp').catch(() => null);
+    ifrWp = (d && d.wp) || [];
+    if (ifrWp.length && view3d.THREE) { view3d.ovKey = ''; update3d(); }
+    return ifrWp;
+  })().finally(() => { ifrWpLaeuft = null; });
+  return ifrWpLaeuft;
+}
+
+function addIfrWp3d(T, parent) {
+  if (state.ifrOn === false) return;
+  const v = view3d;
+  if (!ifrWp) { ladeIfrWp(); return; }          // beim ersten Mal nachladen, dann neu zeichnen
+  if (!ifrWp.length || !v.xz || !v.xz.length) return;
+  // Namen der Verfahrenspunkte nicht doppelt setzen
+  const schon = new Set();
+  for (const a of EDJA_APR) for (const w of a.pts) schon.add(w.n);
+  for (const w of EDJA_PKT) schon.add(w.n);
+  const nah = [];
+  for (const [ident, lat, lon] of ifrWp) {
+    if (schon.has(ident)) continue;
+    const p = toXY(lat, lon);
+    let d2 = Infinity;
+    for (let i = 0; i < v.xz.length; i += 2) {   // jeder zweite Stuetzpunkt reicht fuer den Abstand
+      const dd = (v.xz[i].x - p.x) ** 2 + (v.xz[i].z - p.z) ** 2;
+      if (dd < d2) d2 = dd;
+    }
+    if (d2 <= IFR_WP_NAH_KM * IFR_WP_NAH_KM) nah.push({ ident, lat, lon, p, d2 });
+  }
+  if (!nah.length) return;
+  nah.sort((a, b) => a.d2 - b.d2);
+  const zeig = nah.slice(0, IFR_WP_MAX);
+  // Senkrechter Strich auf dem Gelaende: ein Wegpunkt ist eine Stelle am Boden, keine Hoehe
+  const seg = [];
+  for (const w of zeig) {
+    const g = v.groundAt(w.lat, w.lon) * V3_VEX;
+    seg.push(w.p.x, g, w.p.z, w.p.x, g + 0.25 * V3_VEX, w.p.z);
+    const el = document.createElement('div');
+    el.className = 'v3lab wp';
+    el.textContent = w.ident;
+    v.labelBox.appendChild(el);
+    v.labels.push({ el, x: w.p.x, z: w.p.z, g: v.groundAt(w.lat, w.lon) + 0.25, wp: true });
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(seg, 3));
+  parent.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x5fb0ff, transparent: true, opacity: 0.75 })));
 }
 
 function addAnfluege3d(T, parent) {
@@ -6660,7 +6750,7 @@ function addAnfluege3d(T, parent) {
       schild(i === 0 ? `${w.n} ${w.ft} · ${a.id}` : `${w.n} ${w.ft}`, w.lat, w.lon, w.ft, k.farbe);
     });
   }
-  schild(`${EDJA_ALG.n} ${EDJA_ALG.ft}`, EDJA_ALG.lat, EDJA_ALG.lon, EDJA_ALG.ft, APR_ART.ils.farbe);
+  for (const w of EDJA_PKT) schild(`${w.n} ${w.ft}`, w.lat, w.lon, w.ft, APR_ART.ils.farbe);
   if (lot.length) {
     const g2 = new T.BufferGeometry();
     g2.setAttribute('position', new T.Float32BufferAttribute(lot, 3));
@@ -6679,14 +6769,15 @@ function rebuildOverlays(T) {
   v.asLabels = [];
   const sd = wxHier() ? stepData(state.stepIdx) : null;   // außerhalb des Modellgebiets gibt es kein Wetter
   // Wolken-Beschriftungen neu setzen (stehen vorn in der Liste: haben Vorrang vor Ortsnamen)
-  for (const L of v.labels.filter((x) => x.cloud || x.apr)) L.el.remove();
-  v.labels = v.labels.filter((x) => !x.cloud && !x.apr);
+  for (const L of v.labels.filter((x) => x.cloud || x.apr || x.wp)) L.el.remove();
+  v.labels = v.labels.filter((x) => !x.cloud && !x.apr && !x.wp);
   // Wettererscheinungen: am Wetter-Schalter; Wolken: eigener Schalter in der 3D-Ansicht
   if (sd && state.wxOn !== false && sd.wx) addWeather3d(T, sd, v.overlayGroup);
   if (sd && state.wxOn !== false) addPrecip3d(T, sd, v.overlayGroup);
   if (sd && state.cloudOn !== false) { addClouds3d(T, sd, v.overlayGroup); addCloudLines3d(T, sd, v.overlayGroup); }
   if (state.asOn !== false && state.airspacesAll) addAirspaces3d(T, v.overlayGroup);
   addAnfluege3d(T, v.overlayGroup);   // Instrumentenanfluege Memmingen, nur in der Naehe
+  addIfrWp3d(T, v.overlayGroup);      // IFR-Wegpunkte entlang der Strecke
   v.ovKey = overlayKey();
 }
 
