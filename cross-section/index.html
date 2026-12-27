@@ -9702,7 +9702,9 @@ function onSimGps(d) {
     const jz = performance.now();
     const bh = state.sim.bahnHist || (state.sim.bahnHist = []);
     bh.push({ t: jz, a: d.alt_m, v: Number.isFinite(d.gs_mps) ? d.gs_mps : 0 });
-    while (bh.length > 2 && jz - bh[0].t > BAHN_FENSTER_MS) bh.shift();
+    // Mindestens vier Punkte behalten, auch wenn sie aelter sind als das Fenster: Kommen die
+    // Pakete nur noch 3-mal je Sekunde (am 27.12.2026 so gemessen), waere das Fenster sonst leer.
+    while (bh.length > 4 && jz - bh[0].t > BAHN_FENSTER_MS) bh.shift();
   }
   // Fruehere Fassung zeichnete hier sofort: Karte, Schnitt und 3D-Bild, bei jedem Paket.
   // Zusammen mit der Lage kamen so rund 48 Zeichenauftraege je Sekunde zustande, mehr als
@@ -9758,6 +9760,9 @@ const NASE_HEIL_MS = 5000;      // so lange muessen die Werte wieder ruhig sein
 const BAHN_FENSTER_MS = 400;
 const BAHN_V_MIN = 8;           // unter dieser Fahrt (m/s) ist ein Bahnwinkel bedeutungslos
 const BAHN_GRENZE = 30;         // Anzeige auf +/- 30 Grad begrenzt
+// So lange darf ein einmal gerechneter Bahnwinkel weiterbenutzt werden, wenn gerade keine
+// frischen Hoehen da sind. Kommt laenger nichts, wird der Horizont waagerecht gestellt.
+const BAHN_HALT_MS = 2000;
 
 // Wacht ueber die gemeldete Laengsneigung. Gemessen wird nicht der Wert, sondern wie schnell er
 // sich aendert: Echtes Fliegen bleibt weit unter 25 Grad je Sekunde, der Saegezahn liegt bei 56.
@@ -9808,7 +9813,7 @@ function naseWache(jetzt, p) {
 // Langsam am Boden ist der Winkel bedeutungslos - dann steht die Nase auf null.
 function bahnWinkel() {
   const h = state.sim.bahnHist;
-  if (!h || h.length < 4) return null;
+  if (!h || h.length < 3) return null;
   const neu = h[h.length - 1];
   const dt = (neu.t - h[0].t) / 1000;
   if (dt < 0.25) return null;
@@ -9825,7 +9830,9 @@ function bahnWinkel() {
   if (!(unten > 0)) return null;
   const vs = oben / unten * 1000;   // Meter je Sekunde
   if (!Number.isFinite(vs)) return null;
-  return clamp(Math.atan2(vs, neu.v) * 180 / Math.PI, -BAHN_GRENZE, BAHN_GRENZE);
+  const w = clamp(Math.atan2(vs, neu.v) * 180 / Math.PI, -BAHN_GRENZE, BAHN_GRENZE);
+  state.sim.bahnLetzt = { w, t: performance.now() };
+  return w;
 }
 
 function onSimAtt(d) {
@@ -9846,7 +9853,15 @@ function onSimAtt(d) {
   }
   // Erst pruefen, ob die gemeldete Nase ueberhaupt von einem Flugzeug stammen kann.
   naseWache(jetzt, d.pitch_deg);
-  const ersatz = t.nasErsatz ? bahnWinkel() : null;
+  let ersatz = t.nasErsatz ? bahnWinkel() : null;
+  if (t.nasErsatz && !Number.isFinite(ersatz)) {
+    // Hier lag ein Fehler: Ohne frischen Bahnwinkel fiel die Anzeige auf die gemeldete Nase
+    // zurueck - also genau auf den Wert, den wir gerade als unbrauchbar erkannt haben. Bei
+    // langsamem Takt sprang der Horizont dadurch wieder wild. Jetzt haelt er den letzten
+    // gerechneten Wert und geht danach auf waagerecht.
+    const l = state.sim.bahnLetzt;
+    ersatz = (l && performance.now() - l.t < BAHN_HALT_MS) ? l.w : 0;
+  }
   t.ziel = {
     roll: clamp(d.bank_deg, -179, 179),
     pitch: Number.isFinite(ersatz) ? ersatz : clamp(d.pitch_deg, -85, 85),
@@ -9985,6 +10000,7 @@ function setSimMode(on) {
     state.sim.attAbdruck = null; state.sim.attNeuAt = 0;
     state.tilt.nasErsatz = false; state.sim.nasHist = null; state.sim.bahnHist = null;
     state.sim.nasVerdachtAt = 0; state.sim.nasGutAt = 0; state.sim.attLuecke = 0;
+    state.sim.bahnLetzt = null;
     if (view3d.flugRaf) { cancelAnimationFrame(view3d.flugRaf); view3d.flugRaf = 0; }
     setFlightMode(false);
     drawGpsOnMap();
