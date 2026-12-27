@@ -9700,6 +9700,13 @@ function onSimGps(d) {
   // Geräte-GPS) – anders als bei onFix() keine Geoid-Umrechnung nötig.
   state.pos = { lat: d.lat, lon: d.lon, alt: d.alt_m, acc: 3, heading: d.track_deg, speed: d.gs_mps, ts: Date.now() };
   if (view3d.posOverride) view3d.posOverride = false;
+  // Spur ueber Grund mitschreiben: fein aufgeloest (Nachkommastellen), anders als der gerundete
+  // Kurs aus der Lagemeldung. Daraus kommt die Drehrate fuer die gerechnete Querneigung.
+  if (Number.isFinite(d.track_deg) && Number.isFinite(d.gs_mps) && d.gs_mps >= QUER_V_MIN) {
+    const jz2 = performance.now();
+    state.sim.querSpurAt = jz2;
+    querPunkt(jz2, d.track_deg);
+  }
   // Hoehe und Fahrt mitschreiben: daraus entsteht der Bahnneigungswinkel, falls die vom
   // Simulator gemeldete Nase unbrauchbar ist.
   if (Number.isFinite(d.alt_m)) {
@@ -9852,6 +9859,16 @@ const QUER_DIFF_GRENZE = 20;    // Grad Unterschied, ab dem die gemeldete Querne
 const QUER_DIFF_GUT = 10;       // darunter gilt sie wieder als brauchbar
 const QUER_V_MIN = 8;           // unter dieser Fahrt (m/s) ist eine Kurvenrechnung sinnlos
 
+// Traegt einen Richtungswert fortlaufend ein (ohne Sprung bei 359 -> 1).
+function querPunkt(jetzt, grad) {
+  const qh = state.sim.querHist || (state.sim.querHist = []);
+  const letzt = qh.length ? qh[qh.length - 1] : null;
+  let kont = grad;
+  if (letzt) kont = letzt.k + ((grad - letzt.roh + 540) % 360) - 180;
+  qh.push({ t: jetzt, k: kont, roh: grad });
+  while (qh.length > 4 && jetzt - qh[0].t > QUER_FENSTER_MS) qh.shift();
+}
+
 // Schraeglage aus der Drehung des Kurses. Der Kurs wird fortlaufend gefuehrt (ohne Sprung bei
 // 359 -> 1), damit die Ausgleichsgerade sauber durchlaeuft.
 function querWinkel() {
@@ -9921,14 +9938,13 @@ function onSimAtt(d) {
         : luecke;
     }
   }
-  // Kurs fortlaufend mitschreiben - daraus kommt die Drehrate fuer die Querneigung.
-  if (Number.isFinite(d.heading_deg)) {
-    const qh = state.sim.querHist || (state.sim.querHist = []);
-    const letzt = qh.length ? qh[qh.length - 1] : null;
-    let kont = d.heading_deg;
-    if (letzt) kont = letzt.k + ((d.heading_deg - letzt.roh + 540) % 360) - 180;
-    qh.push({ t: jetzt, k: kont, roh: d.heading_deg });
-    while (qh.length > 4 && jetzt - qh[0].t > QUER_FENSTER_MS) qh.shift();
+  // Die Drehrate kommt bevorzugt aus der Spur ueber Grund (siehe onSimGps). Der Kurs aus der
+  // Lagemeldung ist nur Rueckfall: fs2ff rundet ihn auf ganze Grad, und bei 26 Paketen je Sekunde
+  // steht er dadurch meist still und springt dann. Am 27.12.2026 gemessen liess das die gerechnete
+  // Querneigung um bis zu 16 Grad zappeln, obwohl ihr Mittelwert stimmte.
+  if (Number.isFinite(d.heading_deg)
+      && (!state.sim.querSpurAt || jetzt - state.sim.querSpurAt > 1000)) {
+    querPunkt(jetzt, d.heading_deg);
   }
   // Erst pruefen, ob die gemeldeten Werte ueberhaupt von einem Flugzeug stammen koennen.
   naseWache(jetzt, d.pitch_deg);
@@ -10088,7 +10104,7 @@ function setSimMode(on) {
     state.sim.nasVerdachtAt = 0; state.sim.nasGutAt = 0; state.sim.attLuecke = 0;
     state.sim.bahnLetzt = null;
     state.tilt.querErsatz = false; state.sim.querHist = null; state.sim.querLetzt = null;
-    state.sim.querVerdachtAt = 0; state.sim.querGutAt = 0;
+    state.sim.querVerdachtAt = 0; state.sim.querGutAt = 0; state.sim.querSpurAt = 0;
     if (view3d.flugRaf) { cancelAnimationFrame(view3d.flugRaf); view3d.flugRaf = 0; }
     setFlightMode(false);
     drawGpsOnMap();
