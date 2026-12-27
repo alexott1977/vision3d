@@ -9714,7 +9714,12 @@ function onSimGps(d) {
 // Zeitkonstante der Glättung. fs2ff schickt die Lage in Sprüngen von rund 100 ms;
 // ohne Zwischenwerte ruckelt das Bild sichtbar. 90 ms glätten das weg und bleiben
 // kurz genug, dass keine spürbare Verzögerung entsteht.
+// Fester Wert nur noch als Rueckfall, solange der Takt unbekannt ist. Die Glaettung soll die
+// Luecke zwischen zwei Paketen fuellen, nicht laenger dauern als diese Luecke - sonst hinkt das
+// Bild hinterher. Am 27.12.2026 gemessen: mit festen 90 ms erreichte eine Querneigung von 30 Grad
+// erst nach 200 ms ihre 90 Prozent, obwohl alle 50 bis 80 ms ein neues Paket kam.
 const ATT_TAU_MS = 90;
+const ATT_TAU_MIN = 25, ATT_TAU_MAX = 120;   // Grenzen der mitlaufenden Zeitkonstante
 // Nach dieser Zeit ohne neue Lage gilt sie als veraltet. Ein stehengebliebener
 // künstlicher Horizont ist gefährlicher als gar keiner: er sieht gleich aus,
 // zeigt aber die Lage von vorhin.
@@ -9750,7 +9755,7 @@ const NASE_HEIL_MS = 5000;      // so lange muessen die Werte wieder ruhig sein
 // exakt und ohne Rauschen (am 27.12.2026 am Handy gemessen: 108 Pakete in 9 s, alle auf 0,1 m
 // gleich), anders als beim Geraete-GPS. Deshalb reicht ein kurzes Fenster - es halbiert mehr als
 // den Nachlauf: Bei 3000 ms hinkte die Nase rund 1,5 s hinterher und wirkte schleppend.
-const BAHN_FENSTER_MS = 1200;
+const BAHN_FENSTER_MS = 800;
 const BAHN_V_MIN = 8;           // unter dieser Fahrt (m/s) ist ein Bahnwinkel bedeutungslos
 const BAHN_GRENZE = 30;         // Anzeige auf +/- 30 Grad begrenzt
 
@@ -9820,6 +9825,15 @@ function onSimAtt(d) {
   // nicht eine echte steile Lage beschneiden – beschnitten sähe sie aus wie eine echte Messung.
   const t = state.tilt;
   const jetzt = performance.now();
+  // Takt mitmessen: der Abstand zweier Lagepakete bestimmt, wie stark geglaettet werden muss.
+  if (state.sim.attAt) {
+    const luecke = jetzt - state.sim.attAt;
+    if (luecke > 5 && luecke < 1000) {
+      state.sim.attLuecke = state.sim.attLuecke
+        ? state.sim.attLuecke * 0.8 + luecke * 0.2
+        : luecke;
+    }
+  }
   // Erst pruefen, ob die gemeldete Nase ueberhaupt von einem Flugzeug stammen kann.
   naseWache(jetzt, d.pitch_deg);
   const ersatz = t.nasErsatz ? bahnWinkel() : null;
@@ -9886,7 +9900,8 @@ function flugLauf() {
               + 'Steht das Flugzeug, oder hat fs2ff die Verbindung zum Simulator verloren?', faehrt);
         }
       }
-      const f = 1 - Math.exp(-dt / ATT_TAU_MS);
+      const tau = clamp((state.sim.attLuecke || ATT_TAU_MS) * 0.6, ATT_TAU_MIN, ATT_TAU_MAX);
+      const f = 1 - Math.exp(-dt / tau);
       t.roll += (t.ziel.roll - t.roll) * f;
       t.pitch += (t.ziel.pitch - t.pitch) * f;
       if (Number.isFinite(t.ziel.heading)) {
@@ -9959,7 +9974,7 @@ function setSimMode(on) {
     state.tilt.ziel = null; state.tilt.alt = false; state.tilt.starr = false;
     state.sim.attAbdruck = null; state.sim.attNeuAt = 0;
     state.tilt.nasErsatz = false; state.sim.nasHist = null; state.sim.bahnHist = null;
-    state.sim.nasVerdachtAt = 0; state.sim.nasGutAt = 0;
+    state.sim.nasVerdachtAt = 0; state.sim.nasGutAt = 0; state.sim.attLuecke = 0;
     if (view3d.flugRaf) { cancelAnimationFrame(view3d.flugRaf); view3d.flugRaf = 0; }
     setFlightMode(false);
     drawGpsOnMap();
