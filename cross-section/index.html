@@ -369,6 +369,10 @@
       font-weight: 700; font-size: 10.5px; padding: 1px 4px; white-space: nowrap; }
     .gps-label::before { display: none; }
     .gps-ico { background: none; border: 0; }
+    /* Platzrunde: violett, deutlich abgesetzt von Route (magenta) und Lufträumen */
+    .pr-label { color: #5b21b6; background: #ede9fe; border: 1px solid #8b5cf6; border-radius: 3px;
+      font-weight: 700; font-size: 10.5px; padding: 1px 4px; white-space: nowrap; }
+    .pr-label::before { display: none; }
     .rpp-label.frei { color: #444; font-weight: 600; }
     .rpp-ico { background: none; border: 0; }
     .legs .legsug { margin-top: 6px; }
@@ -2343,6 +2347,7 @@ function showTokens(tokens) {
   drawNavaids();
   drawMeldePkte();
   drawIfrWp();
+  drawPlatzrunden();
 }
 
 // Strecke und Wegpunkte für die umgebende App ablegen. Gleiche Herkunft, also derselbe
@@ -4130,6 +4135,46 @@ function drawMeldePkte() {
       .bindTooltip(`${escHtml(p.n)} · ${escHtml(p.ap)}${p.m != null ? ' · ' + fmtInt(p.m) + ' m' : ''}`
         + (p.p ? ' · Pflichtmeldepunkt' : ' · kein Pflichtmeldepunkt'))
       .addTo(state.rppLayer);
+  }
+}
+
+/* ---------- Platzrunden ----------
+   Aus der amtlichen Sichtflugkarte des Platzes nachgezeichnet, nicht amtlich vermessen.
+   Verfahren: Die Karte hat ein Gradnetz (Striche am Rand). Aus deren Pixellage ergibt sich
+   die Umrechnung Bild -> Grad; geprüft an zwei unabhängigen Größen: das Verhältnis
+   Breiten- zu Längenminute trifft die Kartenprojektion auf 0,25 %, und die so bestimmte
+   Bahnmitte liegt 112 m neben der Flugplatzposition der App. Die Linie selbst stammt aus
+   den blauen Bildpunkten, vereinfacht auf 2,5 Bildpunkte (rund 20 m) genau.
+   Maßgeblich bleibt die Karte, nicht diese Nachzeichnung. */
+const PLATZRUNDEN = [{
+  ad: 'EDMG', name: 'Günzburg-Donauried', ft: 2200, elev: 1457, rwy: '05/23',
+  seite: '05 links, 23 rechts', quelle: 'Sichtflugkarte EDMG, DFS, 19 OCT 2023',
+  hinweis: 'Langsame UL (Trikes): kleine Platzrunde 2000 ft MSL. Birkenried, Riedhausen, Oberes '
+    + 'Riedwirtshaus, Oberes Moos sowie Günzburg und Leipheim möglichst nicht überfliegen.',
+  pts: [[48.48912,10.24685], [48.49011,10.24719], [48.49125,10.24845], [48.50487,10.27468], [48.50791,10.28912], [48.50776,10.29141], [48.50685,10.29324], [48.49673,10.30252], [48.49505,10.30229], [48.49376,10.30069], [48.48288,10.27526], [48.48250,10.27320], [48.48311,10.25269], [48.48349,10.25166], [48.48493,10.24994], [48.48805,10.24708]],
+}];
+const PR_ZOOM = 10;
+function drawPlatzrunden() {
+  if (!state.map) return;
+  if (!state.prLayer) state.prLayer = L.layerGroup().addTo(state.map);
+  state.prLayer.clearLayers();
+  if (state.map.getZoom() < PR_ZOOM) return;
+  const b = state.map.getBounds().pad(0.3);
+  for (const r of PLATZRUNDEN) {
+    if (!r.pts.some((q) => b.contains(q))) continue;
+    const agl = r.elev != null ? ` · ${fmtInt(r.ft - r.elev)} ft über Platz` : '';
+    const text = `Platzrunde ${r.ad} · ${fmtInt(r.ft)} ft MSL${agl} · Piste ${r.rwy}: ${r.seite}`
+      + ` — ${r.hinweis} Nachgezeichnet aus: ${r.quelle}. Maßgeblich ist die Karte.`;
+    L.polygon(r.pts, { color: '#5b21b6', weight: 2.5, opacity: 0.95, fill: false,
+      dashArray: '7 5', interactive: true, bubblingMouseEvents: false })
+      .bindTooltip(escHtml(text), { sticky: true })
+      .addTo(state.prLayer);
+    // Beschriftung an die nördlichste Ecke
+    const oben = r.pts.reduce((a, c) => (c[0] > a[0] ? c : a), r.pts[0]);
+    L.marker(oben, { icon: L.divIcon({ className: 'gps-ico', iconSize: [0, 0] }), interactive: false, keyboard: false })
+      .bindTooltip(`Platzrunde ${escHtml(r.ad)} · ${fmtInt(r.ft)} ft MSL`,
+        { permanent: true, direction: 'top', className: 'pr-label', offset: [0, -2] })
+      .addTo(state.prLayer);
   }
 }
 
@@ -8108,6 +8153,8 @@ function initMap() {
   state.map.on('moveend', drawMeldePkte);
   state.map.on('zoomend', drawIfrWp);
   state.map.on('moveend', drawIfrWp);
+  state.map.on('zoomend', drawPlatzrunden);
+  state.map.on('moveend', drawPlatzrunden);
   state.map.on('moveend', drawFreqLabels);
   state.map.on('moveend', () => {
     const c0 = state.map.getCenter();
