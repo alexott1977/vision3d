@@ -584,7 +584,7 @@
       <li><b>Synthetic Vision:</b> Fahrt (GS), Höhe und Kurs aus dem GPS; <b>Querneigung</b> aus dem Lagesensor (Freigabe beim Einschalten – je nach Einbaulage ungenau, kein Ersatz für Bordinstrumente).</li>
       <li><b>Wolken:</b> auch links und rechts der Strecke (bis 50 km, am Handy 35 km) stehen sie so, wie das Modell sie dort vorhersagt: Bedeckung, Unter- und Obergrenze.</li>
       <li>Wolken, Lufträume, Orte und Karte/Straßen unter „Im Bild zeigen“ ein-/ausblenden; „Abspielen" fliegt die Strecke ab.</li>
-      <li><b>Simulation (fs2ff):</b> zeigt in der Synthetic Vision statt des echten GPS die Position aus dem Microsoft Flight Simulator (MSFS 2024). Beim Anhaken öffnet sich eine Anleitung mit allen Schritten. Nötig sind auf demselben PC <a href="https://github.com/jeffdamp-wave/fs2ff/releases" target="_blank" rel="noopener">fs2ff</a> ab Version 1.8.5 und die kleine Brücke <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> (Python), weil Browser die Daten von fs2ff nicht direkt empfangen können. „GPS an“ und Simulation schließen sich gegenseitig aus. Mit einem laufenden MSFS noch nicht getestet.</li>
+      <li><b>Simulation (fs2ff):</b> zeigt in der Synthetic Vision statt des echten GPS die Position aus dem Microsoft Flight Simulator (MSFS 2024). Beim Anhaken öffnet sich eine Anleitung mit allen Schritten. Nötig sind <a href="https://github.com/jeffdamp-wave/fs2ff/releases" target="_blank" rel="noopener">fs2ff</a> <b>ab Version 1.8.6</b> auf dem Simulator-Rechner (frühere Fassungen bleiben mitten im Flug stehen) und auf dem anzeigenden Gerät die kleine Brücke <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> (Python) oder die Brücken-App auf Android, weil Browser die Daten von fs2ff nicht direkt empfangen können. In fs2ff gehört der Regler <b>ATTITUDE FREQ auf 50 Hz</b> und bei DEVICE IP die <b>Broadcast-Adresse</b> des Netzes, etwa 192.168.255.255. „GPS an“ und Simulation schließen sich gegenseitig aus. Am 27./28.12.2026 mit laufendem MSFS 2024 im Flug geprüft: Position und Kurs kommen sauber, Längs- und Querneigung waren unbrauchbar und werden deshalb gerechnet.</li>
     </ul>
     <h4>Niederschlags-Symbole (3D, Schätzung)</h4>
     <div class="leg"><i style="background:#4aa3ff"></i> Regen</div>
@@ -5490,21 +5490,42 @@ const T3_HYPSO = [
   [-1e9, [0.533, 0.627, 0.133]],   // unter 0 m    #88a022
   [0,    [0.584, 0.725, 0.263]],   // 0 - 100      #95b943
   [100,  [0.769, 0.816, 0.506]],   // 100 - 200    #c4d081
-  [200,  [0.886, 0.863, 0.553]],   // 200 - 500    #e2dc8d
-  [500,  [0.929, 0.792, 0.494]],   // 500 - 1000   #edca7e
-  [1000, [0.902, 0.655, 0.247]],   // 1000 - 1500  #e6a73f
-  [1500, [0.906, 0.502, 0.110]],   // 1500 - 3000  #e7801c
+  [200,  [0.886, 0.863, 0.553]],   // 200 - 350
+  [350,  [0.908, 0.828, 0.524]],   // 350 - 500    Zwischenstufe
+  [500,  [0.929, 0.792, 0.494]],   // 500 - 750
+  [750,  [0.916, 0.724, 0.371]],   // 750 - 1000   Zwischenstufe
+  [1000, [0.902, 0.655, 0.247]],   // 1000 - 1250
+  [1250, [0.904, 0.579, 0.179]],   // 1250 - 1500  Zwischenstufe
+  [1500, [0.906, 0.502, 0.110]],   // 1500 - 2000
+  [2000, [0.869, 0.465, 0.105]],   // 2000 - 2500  Zwischenstufe
+  [2500, [0.831, 0.428, 0.099]],   // 2500 - 3000  Zwischenstufe
   [3000, [0.769, 0.392, 0.094]],   // 3000 - 5000  #c46418
   [5000, [0.616, 0.306, 0.157]],   // über 5000     #9d4e28
 ];
-function hypsoRGB(m) {
-  let c = T3_HYPSO[0][1];
-  for (let i = 1; i < T3_HYPSO.length; i++) { if (m >= T3_HYPSO[i][0]) c = T3_HYPSO[i][1]; else break; }
-  return c;
+// Licht von Nordwesten, 45 Grad hoch - so werden Reliefkarten seit jeher schattiert, und das
+// Auge liest die Form daraus sofort. x ist Ost, -z ist Nord.
+const T3_LICHT = [-0.5, 0.7071, -0.5];
+// Nur die Hoehenstufe faerben reicht nicht: Ein Tal bei 210 m und eine Ebene bei 490 m liegen in
+// derselben Stufe und sehen dann voellig gleich aus. Deshalb zusaetzlich zwei Dinge, die beide
+// nur die Helligkeit aendern und die Stufenfarbe der ICAO-Karte unangetastet lassen:
+// Hangschattierung fuer die Form und eine leichte Aufhellung nach oben innerhalb der Stufe.
+function hypsoRGB(m, nx, ny, nz) {
+  let i = 0;
+  for (let k = 1; k < T3_HYPSO.length; k++) { if (m >= T3_HYPSO[k][0]) i = k; else break; }
+  const c = T3_HYPSO[i][1];
+  let f = 1;
+  if (Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz)) {
+    const d = nx * T3_LICHT[0] + ny * T3_LICHT[1] + nz * T3_LICHT[2];
+    f = clamp(0.38 + 1.05 * d, 0.30, 1.50);
+  }
+  const u = Math.max(T3_HYPSO[i][0], -500);
+  const o = (i + 1 < T3_HYPSO.length) ? T3_HYPSO[i + 1][0] : u + 2000;
+  if (o > u && Number.isFinite(m)) f *= 0.84 + 0.32 * clamp((m - u) / (o - u), 0, 1);
+  return [clamp(c[0] * f, 0, 1), clamp(c[1] * f, 0, 1), clamp(c[2] * f, 0, 1)];
 }
 // Ohne Haken bei „Karte/Straßen“: Höhenstufen. Mit Haken liegt ohnehin die Karte darüber.
-function terrainFarbe(m, ny, x, z) {
-  return view3d.terrainTexOn ? terrainRGB(m, ny, x, z) : hypsoRGB(m);
+function terrainFarbe(m, nx, ny, nz, x, z) {
+  return view3d.terrainTexOn ? terrainRGB(m, ny, x, z) : hypsoRGB(m, nx, ny, nz);
 }
 // Färbt das vorhandene Gelände um, ohne es neu aufzubauen
 function recolorTerrain() {
@@ -5513,7 +5534,7 @@ function recolorTerrain() {
   const geo = mesh.geometry, hgt = v.terrainHgt;
   const nrm = geo.attributes.normal.array, pos = geo.attributes.position.array, col = geo.attributes.color.array;
   for (let q = 0; q < hgt.length; q++) {
-    const c = terrainFarbe(hgt[q], nrm[q * 3 + 1], pos[q * 3], pos[q * 3 + 2]);
+    const c = terrainFarbe(hgt[q], nrm[q * 3], nrm[q * 3 + 1], nrm[q * 3 + 2], pos[q * 3], pos[q * 3 + 2]);
     col[q * 3] = c[0]; col[q * 3 + 1] = c[1]; col[q * 3 + 2] = c[2];
   }
   geo.attributes.color.needsUpdate = true;
@@ -5706,7 +5727,7 @@ function buildTerrain(T) {
   // Farbe wie in Luftbildern: Gelände, Hangneigung und Höhe bestimmen Wiese, Wald, Alm, Fels und Schnee
   const nrm = geo.attributes.normal.array;
   for (let q = 0; q < hgt.length; q++) {
-    const c = terrainFarbe(hgt[q], nrm[q * 3 + 1], pos[q * 3], pos[q * 3 + 2]);
+    const c = terrainFarbe(hgt[q], nrm[q * 3], nrm[q * 3 + 1], nrm[q * 3 + 2], pos[q * 3], pos[q * 3 + 2]);
     col[q * 3] = c[0]; col[q * 3 + 1] = c[1]; col[q * 3 + 2] = c[2];
   }
   geo.setAttribute('color', new T.BufferAttribute(col, 3));
@@ -10064,6 +10085,53 @@ function flugLauf() {
   };
   v.flugLetzt = performance.now();
   v.flugRaf = requestAnimationFrame(schritt);
+}
+
+// Die Anleitung beim Anhaken der Simulation. Sie wurde immer aufgerufen, war aber nie
+// geschrieben - jedes Einschalten warf einen ReferenceError, und die im Hilfetext versprochene
+// Anleitung erschien nie. Am 28.12.2026 nachgetragen, mit den Einstellungen, die sich im Flug
+// als noetig herausgestellt haben.
+function showSimHelp() {
+  if (localStorage.getItem('querschnitt.simHelpAus') === '1') return;
+  const d = document.createElement('dialog');
+  d.className = 'askbox simhelp';
+  d.innerHTML = `
+    <p><b>Simulation aus MSFS 2024 \u2013 so kommen die Daten her</b></p>
+    <ol>
+      <li><b>fs2ff</b> auf dem Rechner starten, auf dem der Simulator l\u00e4uft.
+        Mindestens Fassung <b>1.8.6</b>: Fr\u00fchere Fassungen bleiben mitten im Flug stehen und
+        senden dann unver\u00e4ndert denselben Stand weiter.</li>
+      <li>Den Regler <b>ATTITUDE FREQ</b> auf <b>50 Hz</b> schieben. Steht er niedrig, kommen nur
+        wenige Pakete je Sekunde an und das Bild wirkt tr\u00e4ge.</li>
+      <li>Bei <b>DEVICE IP</b> die <b>Broadcast-Adresse</b> des Netzes eintragen, zum Beispiel
+        <b>192.168.255.255</b> \u2013 dann erreichen die Daten jedes Ger\u00e4t im Netz.
+        Mehrere Adressen gehen auch, durch Komma getrennt.</li>
+      <li>Auf dem Ger\u00e4t, das diese Seite zeigt, die <b>Br\u00fccke</b> laufen lassen:
+        <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> auf PC oder Mac, auf Android die
+        Br\u00fccken-App. Browser k\u00f6nnen UDP nicht selbst empfangen.</li>
+      <li><b>Port 49002</b> muss in der Firewall des empfangenden Ger\u00e4ts eingehend offen sein.</li>
+    </ol>
+    <p><b>Wenn etwas nicht stimmt</b></p>
+    <ul>
+      <li>Meldet MSFS unbrauchbare Werte, rechnet diese Seite <b>Nase und Querneigung selbst</b>
+        aus H\u00f6he, Fahrt und Drehrate und schreibt das sichtbar ins Bild. Das ist die Richtung
+        des Flugwegs, nicht die Lage des Flugzeugs.</li>
+      <li>Steht die Lage l\u00e4ngere Zeit still, obwohl das Flugzeug f\u00e4hrt, sagt es die
+        Statuszeile. Dann in fs2ff neu verbinden oder den Simulator neu starten.</li>
+    </ul>
+    <p><small>Kein amtliches Briefing und kein Ersatz f\u00fcr Bordinstrumente.</small></p>
+    <div class="askbtns">
+      <button type="button" class="primary" data-a="ok">Verstanden</button>
+      <button type="button" data-a="nie">Nicht mehr zeigen</button>
+    </div>`;
+  d.addEventListener('click', (e) => {
+    const a = e.target && e.target.dataset ? e.target.dataset.a : null;
+    if (a === 'nie') localStorage.setItem('querschnitt.simHelpAus', '1');
+    if (a) d.close();
+  });
+  d.addEventListener('close', () => d.remove());
+  document.body.appendChild(d);
+  d.showModal();
 }
 
 function setSimMode(on) {
