@@ -361,6 +361,14 @@
     /* Schilder sitzen auf weissem Grund. Pflichtmeldepunkte rot wie in der ICAO-Karte,
        freiwillige dunkelgrau: beide auf Weiss lesbar und klar auseinanderzuhalten. */
     .rpp-label { color: #c20000; font-weight: 700; font-size: 10.5px; }
+    /* IFR-Wegpunkte: Vierzack wie auf der Streckenkarte, blau abgesetzt von den VFR-Dreiecken */
+    .ifrwp-label { color: #1a3fa0; font-weight: 700; font-size: 10px; }
+    .ifrwp-ico { background: none; border: 0; }
+    /* Kurs, Fahrt und Höhe am GPS-Symbol - gelb wie das Symbol selbst */
+    .gps-label { color: #111; background: #ffeb3b; border: 1px solid #c9b400; border-radius: 3px;
+      font-weight: 700; font-size: 10.5px; padding: 1px 4px; white-space: nowrap; }
+    .gps-label::before { display: none; }
+    .gps-ico { background: none; border: 0; }
     .rpp-label.frei { color: #444; font-weight: 600; }
     .rpp-ico { background: none; border: 0; }
     .legs .legsug { margin-top: 6px; }
@@ -2334,6 +2342,7 @@ function showTokens(tokens) {
   if (state.airLayer) drawAirports();
   drawNavaids();
   drawMeldePkte();
+  drawIfrWp();
 }
 
 // Strecke und Wegpunkte für die umgebende App ablegen. Gleiche Herkunft, also derselbe
@@ -4121,6 +4130,52 @@ function drawMeldePkte() {
       .bindTooltip(`${escHtml(p.n)} · ${escHtml(p.ap)}${p.m != null ? ' · ' + fmtInt(p.m) + ' m' : ''}`
         + (p.p ? ' · Pflichtmeldepunkt' : ' · kein Pflichtmeldepunkt'))
       .addTo(state.rppLayer);
+  }
+}
+
+/* ---------- IFR-Wegpunkte auf der Karte ----------
+   Dieselben 6496 Punkte, die schon die 3D-Sicht zeigt. Sie erscheinen nur, wenn „IFR-Verfahren“
+   angehakt ist, ab Zoom 11 (eine Stufe später als die VFR-Meldepunkte, sonst wird es zu dicht)
+   und nur im sichtbaren Ausschnitt, auf 120 Stück begrenzt. Antippen hängt den Punkt wie jeden
+   anderen an die Route. Zur Lagebeurteilung, nicht zur Navigation. */
+const IFRWP_ZOOM = 11, IFRWP_MAX = 120;
+let IFRWP_ICO = null;
+function ifrWpIcon() {
+  if (!IFRWP_ICO) {
+    const d = 'M6 0.6L7.3 4.7L11.4 6L7.3 7.3L6 11.4L4.7 7.3L0.6 6L4.7 4.7Z';   // Vierzack
+    IFRWP_ICO = L.divIcon({
+      className: 'ifrwp-ico', iconSize: [12, 12], iconAnchor: [6, 6],
+      html: `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">`
+        + `<path d="${d}" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/>`
+        + `<path d="${d}" fill="none" stroke="#1a3fa0" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
+    });
+  }
+  return IFRWP_ICO;
+}
+function ifrWpToken(w) {
+  const tok = coordToken(w[1], w[2]);
+  ptNames[tok] = cleanName(w[0]);
+  return tok;
+}
+function drawIfrWp() {
+  if (!state.map) return;
+  if (!state.ifrWpLayer) state.ifrWpLayer = L.layerGroup().addTo(state.map);
+  state.ifrWpLayer.clearLayers();
+  state.ifrWpShown = [];
+  if (state.ifrOn === false || state.map.getZoom() < IFRWP_ZOOM) return;
+  if (!ifrWp) { ladeIfrWp().then(() => { if (state.map) drawIfrWp(); }).catch(() => {}); return; }
+  const b = state.map.getBounds().pad(0.2);
+  const liste = ifrWp.filter((w) => b.contains([w[1], w[2]])).slice(0, IFRWP_MAX);
+  state.ifrWpShown = liste;
+  for (const w of liste) {
+    L.marker([w[1], w[2]], { icon: ifrWpIcon(), interactive: false, keyboard: false, zIndexOffset: 40 })
+      .bindTooltip(escHtml(w[0]), { permanent: true, direction: 'right', className: 'ifrwp-label', offset: [8, 0] })
+      .addTo(state.ifrWpLayer);
+    L.circleMarker([w[1], w[2]], {
+      renderer: state.pointRenderer, radius: 14, stroke: false, fillOpacity: 0, bubblingMouseEvents: false,
+    }).on('click', () => pickPoint(ifrWpToken(w)))
+      .bindTooltip(`${escHtml(w[0])} · IFR-Wegpunkt${w[3] ? ' · ' + escHtml(w[3]) : ''}`)
+      .addTo(state.ifrWpLayer);
   }
 }
 
@@ -8048,6 +8103,8 @@ function initMap() {
   state.map.on('moveend', drawAirports);   // der Ausschnitt entscheidet mit, was gezeichnet wird
   state.map.on('zoomend', drawMeldePkte);
   state.map.on('moveend', drawMeldePkte);
+  state.map.on('zoomend', drawIfrWp);
+  state.map.on('moveend', drawIfrWp);
   state.map.on('moveend', drawFreqLabels);
   state.map.on('moveend', () => {
     const c0 = state.map.getCenter();
@@ -8630,8 +8687,28 @@ function showPick(title, latlng, layer, buttons) {
   const y = el.mapEl.getBoundingClientRect().top + state.map.latLngToContainerPoint(latlng).y;
   bar.classList.toggle('oben', y > window.innerHeight - bar.offsetHeight - 30);
 }
+/* Gesperrte Route: statt einer Sackgasse die Wahl anbieten. Die Sperre schützt davor, dass
+   im Flug versehentlich etwas verstellt wird - sie bleibt, bis hier ausdrücklich entsperrt
+   wird, und die Route bleibt dabei erhalten (anders als bei „✕ Leeren“). */
+function pickTrotzSperre(tok) {
+  const ll = latLonOfToken(tok);
+  if (!ll) return;
+  const pt = parseToken(tok).kind === 'pt', ap = state.airports.get(tok);
+  const name = !pt ? `${tok}${ap && ap.name ? ` · ${ap.name}` : ''}` : ptNames[tok] || 'Neuer Wegpunkt';
+  showPick(`${name} – Route ist gesperrt`, [ll.lat, ll.lon],
+    L.circleMarker([ll.lat, ll.lon], { renderer: state.pointRenderer, radius: 13, weight: 4,
+      color: '#e040fb', fillColor: '#fff', fillOpacity: 0.35, interactive: false }),
+    [{ label: 'Entsperren und einfügen', hint: 'Route bleibt erhalten', primary: true,
+       run: () => {
+         localStorage.removeItem('querschnitt.routeFertig');
+         updateRouteUi(); renderChips();
+         state.noFit = true; drawRouteOnMap(); state.noFit = false;
+         hidePick(); pickPoint(tok);
+       } },
+     { label: 'Gesperrt lassen', hint: 'nichts ändern', run: () => hidePick() }]);
+}
 function pickPoint(tok) {
-  if (lockInfo()) return;
+  if (routeLocked()) { pickTrotzSperre(tok); return; }
   const ll = latLonOfToken(tok), pt = parseToken(tok).kind === 'pt';
   if (!inData(ll, pt ? 'Dieser Punkt' : tok)) return;
   // Start und Ziel ohne Rückfrage. Ist die Karte nicht zu sehen (Suchfeld in einer anderen Ansicht), an die passende Stelle.
@@ -9085,6 +9162,19 @@ function drawGpsOnMap() {
     iconSize: [18, 18], iconAnchor: [9, 9],
   });
   L.marker(p, { icon, interactive: false, keyboard: false }).addTo(state.gpsLayer);
+  /* Kurs, Geschwindigkeit und Höhe direkt am Symbol, damit sie ohne Umschalten ablesbar sind.
+     Alles kommt aus dem GPS: der Kurs ist ein Kurs über Grund (rechtweisend, nicht missweisend),
+     die Fahrt eine Geschwindigkeit über Grund, und die Höhe eine GPS-Höhe über MSL - also
+     ausdrücklich NICHT die Anzeige des Höhenmessers, die vom Luftdruck abhängt. */
+  const teile = [];
+  if (hasHead) teile.push(`${String(Math.round(state.pos.heading) % 360).padStart(3, '0')}°`);
+  if (Number.isFinite(state.pos.speed)) teile.push(`${Math.round(state.pos.speed * 1.94384)} kt`);
+  if (Number.isFinite(state.pos.alt)) teile.push(`${fmtInt(Math.round(state.pos.alt * 3.28084))} ft`);
+  if (teile.length) {
+    L.marker(p, { icon: L.divIcon({ className: 'gps-ico', iconSize: [0, 0] }), interactive: false, keyboard: false })
+      .bindTooltip(teile.join(' · '), { permanent: true, direction: 'right', className: 'gps-label', offset: [12, 0] })
+      .addTo(state.gpsLayer);
+  }
   // Umkreis von 25 km um die aktuelle Position (gestrichelter Kreis). Die Karte zentriert darauf,
   // sobald die Position das erste Mal da ist oder den sichtbaren Bereich verlässt.
   const R = 25000;
@@ -10715,6 +10805,7 @@ function init() {
       state.ifrOn = flyIfr.checked;
       localStorage.setItem('querschnitt.ifrOn', state.ifrOn ? '1' : '0');
       if (view3d.THREE) update3d();
+      drawIfrWp();   // die Wegpunkte auf der Karte hängen am selben Haken
     });
   }
   state.cloudOn = localStorage.getItem('querschnitt.cloudOn') !== '0';
