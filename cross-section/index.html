@@ -1177,7 +1177,9 @@ function terrainAt(lat, lon) {
    extra: dieselben Kacheln wie hoch, nur feiner ausgewertet — 4 statt 8 Bildpunkte je Feld, also Felder von
    rund 13 m, abgetastet alle 10 m. Das kostet keinen einzigen Download mehr, wohl aber das Sechsfache an
    Arbeitsspeicher: bei 239 km wären es über den vollen Streifen 273 MB statt 44, und daran stirbt ein Handy.
-   Deshalb reicht extra nur 2 km links und rechts statt 15; außerhalb gilt wieder das normale Höhenmodell.
+   Seit 28.12.2026 reicht extra genauso weit wie hoch (15 km); fein sind die inneren 8 km, außerhalb gilt
+   die Zusammenfassung von hoch. Der frühere schmale 2-km-Streifen sprang an seinem Rand sichtbar auf
+   das grobe Höhenmodell, was im Bild schlechter aussah als durchgehend 25-m-Felder.
    Am 27.12.2026 an Säntis, Bernina, Zugspitze, Allgäu und Lechtal gegen die vollen 3 m nachgemessen:
    Gipfel höchstens 15 m zu niedrig (hoch: 20 m), über die ganze Fläche höchstens 95 m (hoch: 135 m).
 
@@ -1189,7 +1191,12 @@ function terrainAt(lat, lon) {
 // step: Rasterweite des Streifens (m), half: halbe Streifenbreite (m), low: so viel höher kann ein Gipfel sein (m).
 // step kleiner als das Feld zu wählen ist Absicht: sonst fällt ein Grat zwischen zwei Proben.
 const TERR = {
-  extra:  { z: 14, pool: 4, low: 15, step: 10, half: 8000,  feld: 'Felder von 10 m aus Daten von 13 m' },
+  // extra ist zweigeteilt: innen fein, aussen so grob wie hoch. 10-m-Felder sahen schlechter aus
+  // als 25-m-Felder, weil der schmale feine Streifen an seinem Rand sichtbar auf das grobe
+  // Hoehenmodell sprang. Jetzt reicht der Streifen genauso weit wie bei hoch, nur die inneren
+  // 8 km sind feiner aufgeloest - die Kacheln dafuer werden ohnehin alle geladen.
+  extra:  { z: 14, pool: 8, poolFein: 4, fein: 8000, low: 15, lowAussen: 25, step: 20, half: 15000,
+            feld: 'Felder von 20 m, innen 8 km aus Daten von 13 m' },
   hoch:   { z: 14, pool: 8, low: 25, step: 25, half: 15000, feld: 'Felder von 25 m' },
   mittel: { z: 12, pool: 2, low: 40, step: 25, half: 15000, feld: 'Felder von 25 m' },
 };
@@ -1218,7 +1225,7 @@ const hiresTileCache = new Map(); // Kachel-Schlüssel -> Höhen (Float32Array),
 function routeSig(route, q) {
   const a = route.samples[0], b = route.samples[route.samples.length - 1], t = TERR[q];
   return [a.lat.toFixed(5), a.lon.toFixed(5), b.lat.toFixed(5), b.lon.toFixed(5), route.length.toFixed(2),
-    `z${t.z}`, `p${t.pool}`, `s${t.step}`, `h${terrHalf(q)}`].join('|');
+    `z${t.z}`, `p${t.pool}/${t.poolFein || 0}/${t.fein || 0}`, `s${t.step}`, `h${terrHalf(q)}`].join('|');
 }
 function hiresValid() { return !!(HIRES && HIRES.q && state.route && HIRES.sig === routeSig(state.route, HIRES.q)); }
 
@@ -1255,8 +1262,8 @@ async function fetchHiresTile(z, key, signal) {
 }
 
 // Kachel aus dem Speicher lesen: je Feld aus pool x pool Bildpunkten die größte Höhe (Terrarium-Kodierung); begrenzt zwischengespeichert
-async function decodeHiresTile(q, key) {
-  const { z, pool } = TERR[q], id = `${z}/${pool}/${key}`;
+async function decodeHiresTile(q, key, poolWahl) {
+  const z = TERR[q].z, pool = poolWahl || TERR[q].pool, id = `${z}/${pool}/${key}`;
   if (hiresTileCache.has(id)) {
     const v = hiresTileCache.get(id);
     hiresTileCache.delete(id);
@@ -1429,7 +1436,7 @@ function showTerr() {
   const q = hiresValid() ? HIRES.q : 'grob';
   b.textContent = `Gelände: ${q}`;
   b.title = q === 'grob' ? 'Normales Höhenmodell, Punkte alle 110 bis 280 m. Antippen für genaueres Gelände.'
-    : `${TERR[q].feld}, ${halbKm(q)} km links und rechts; einzelne Gipfel können bis ${TERR[q].low} m höher sein. Antippen zum Ändern.`;
+    : `${TERR[q].feld}, ${halbKm(q)} km links und rechts; einzelne Gipfel können bis ${TERR[q].low} m höher sein${TERR[q].lowAussen ? `, außerhalb der inneren ${(TERR[q].fein / 1000)} km bis ${TERR[q].lowAussen} m` : ''}. Antippen zum Ändern.`;
 }
 let terrBusy = false;
 // ask: auf jeden Fall fragen (Antippen der Kopfzeile), sonst nur bei größeren Downloads
@@ -1467,7 +1474,7 @@ async function buildHiresNow(ask) {
     const size = (n) => (!open[n].length ? 'schon gespeichert' : `rund ${fmtInt(mb[n] < 1 ? 1 : mb[n] < 100 ? Math.round(mb[n]) : Math.round(mb[n] / 10) * 10)} MB`);
     const net = navigator.connection || {}, first = pref || (net.type === 'cellular' || net.saveData ? 'mittel' : 'hoch');
     q = await askChoice(`Genaueres Gelände für diese Strecke laden? Jetzt gilt: ${hiresValid() ? HIRES.q : 'grob'}. Geladenes bleibt auf dem Gerät.`, [
-      { value: 'extra', label: 'Extra fein', hint: `${size('extra')}. Felder von 10 m, aber nur 2 km links und rechts — daneben wieder das Höhenmodell`, primary: first === 'extra' },
+      { value: 'extra', label: 'Extra fein', hint: `${size('extra')}. Felder von 20 m, 15 km links und rechts — die inneren 8 km aus feineren Daten`, primary: first === 'extra' },
       { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', für WLAN' : ''}. Felder von 25 m, 15 km links und rechts. Gipfel auf ${TERR.hoch.low} m genau`, primary: first === 'hoch' },
       { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Felder von 25 m, 15 km. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' }], 'Nicht jetzt');
     if (!q) { if (!hiresValid()) setStatus('Genaueres Gelände nicht geladen. Es gilt das normale Höhenmodell.'); return; }
@@ -1498,23 +1505,30 @@ async function buildHiresNow(ask) {
   if (route !== state.route) return;   // Strecke inzwischen geändert
   setStatus('Gelände wird berechnet …');
   // 2. Höhen je Feld des Streifens
-  const data = new Float32Array(nA * nX).fill(NaN), n = HIRES_TILE_PX / pool, used = new Set(), empty = new Set();
+  const data = new Float32Array(nA * nX).fill(NaN), used = new Set(), empty = new Set();
+  // Innerhalb von fein Metern um die Strecke die feine Zusammenfassung, aussen die grobe.
+  // Schmalere Streifen (lange Strecken) duerfen den feinen Teil nicht ueberragen.
+  const feinHalb = Math.min(TERR[q].fein || 0, half);
+  const poolBei = (dm) => (feinHalb && Math.abs(dm) <= feinHalb ? (TERR[q].poolFein || pool) : pool);
   for (let i = 0; i < nA; i++) {
     const f = rowFrame(Math.min(total, (i * step) / 1000));
     const pts = [];
     const rowTiles = new Map();
     for (let k = 0; k < nX; k++) {
-      const p = hiresPoint(f, ((k * step) - half) / 1000);
+      const dm = (k * step) - half;
+      const p = hiresPoint(f, dm / 1000);
       const t = tileXY(p.lat, p.lon, z);
-      const key = `${t.x}/${t.y}`;
-      pts.push({ key, t });
-      if (!rowTiles.has(key)) { const v = await decodeHiresTile(q, key); rowTiles.set(key, v); (v ? used : empty).add(key); }
+      const pl = poolBei(dm);
+      const key = `${t.x}/${t.y}`, ck = `${key}@${pl}`;
+      pts.push({ ck, key, t, pl });
+      if (!rowTiles.has(ck)) { const v = await decodeHiresTile(q, key, pl); rowTiles.set(ck, v); (v ? used : empty).add(key); }
     }
     if (route !== state.route) return;
     for (let k = 0; k < nX; k++) {
-      const { key, t } = pts[k];
-      const v = rowTiles.get(key);
+      const { ck, t, pl } = pts[k];
+      const v = rowTiles.get(ck);
       if (!v) continue;
+      const n = HIRES_TILE_PX / pl;
       data[i * nX + k] = v[clamp(Math.floor(t.fy * n), 0, n - 1) * n + clamp(Math.floor(t.fx * n), 0, n - 1)];
     }
   }
@@ -1524,7 +1538,7 @@ async function buildHiresNow(ask) {
   hiresTileCache.clear();
   state.stepCache.clear();
   if (typeof view3d !== 'undefined') view3d.routeRef = null;
-  setStatus(`Gelände geladen: ${q}${empty.size ? `, ${empty.size} Kacheln ohne Daten (dort Höhenmodell)` : ''}. ${TERR[q].feld}, ${halbKm(q)} km links und rechts. Einzelne Gipfel können bis ${TERR[q].low} m höher sein.`);
+  setStatus(`Gelände geladen: ${q}${empty.size ? `, ${empty.size} Kacheln ohne Daten (dort Höhenmodell)` : ''}. ${TERR[q].feld}, ${halbKm(q)} km links und rechts. Einzelne Gipfel können bis ${TERR[q].low} m höher sein${TERR[q].lowAussen ? `, außerhalb der inneren ${(TERR[q].fein / 1000)} km bis ${TERR[q].lowAussen} m` : ''}.`);
   drawSection();
   if (typeof update3d === 'function') update3d();
 }
