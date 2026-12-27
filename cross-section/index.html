@@ -6332,9 +6332,13 @@ function drawHud3d(s, flyKm, on) {
   if (msg) o += `<text x="${cx}" y="${h - 14}" text-anchor="middle" fill="${RED}" stroke="#fff" stroke-width="3" paint-order="stroke" font-size="17" font-weight="800">${msg}</text>`;
   // Die Nase kommt dann nicht aus dem Simulator, sondern ist gerechnet. Das muss im Bild stehen:
   // Ein Horizont, den man fuer eine gemessene Lage haelt, ist gefaehrlicher als gar keiner.
-  if (state.tilt && state.tilt.nasErsatz) {
-    o += `<rect x="${(cx - 92).toFixed(0)}" y="${h - 48}" width="184" height="21" rx="4" fill="rgba(0,0,0,0.6)" stroke="${AMBER}"/>`;
-    o += `<text x="${cx}" y="${h - 33}" text-anchor="middle" fill="${AMBER}" font-size="11" font-weight="700">NASE GERECHNET (BAHNWINKEL)</text>`;
+  if (state.tilt && (state.tilt.nasErsatz || state.tilt.querErsatz)) {
+    const txt = (state.tilt.nasErsatz && state.tilt.querErsatz)
+      ? 'NASE UND QUERNEIGUNG GERECHNET'
+      : state.tilt.nasErsatz ? 'NASE GERECHNET (BAHNWINKEL)' : 'QUERNEIGUNG GERECHNET (DREHRATE)';
+    const br = Math.round(txt.length * 7.1) + 16;
+    o += `<rect x="${(cx - br / 2).toFixed(0)}" y="${h - 48}" width="${br}" height="21" rx="4" fill="rgba(0,0,0,0.6)" stroke="${AMBER}"/>`;
+    o += `<text x="${cx}" y="${h - 33}" text-anchor="middle" fill="${AMBER}" font-size="11" font-weight="700">${txt}</text>`;
   }
   o += `</svg>`;
   v.hud.innerHTML = o;
@@ -9835,6 +9839,72 @@ function bahnWinkel() {
   return w;
 }
 
+// Auch die Querneigung von fs2ff war am 27.12.2026 unbrauchbar: Waehrend einer Kurve mit
+// 12,6 Grad je Sekunde bei 71 kt - das verlangt 39 Grad Schraeglage - meldete fs2ff hoechstens
+// 9 Grad. Kurs und Position waren im selben Datensatz einwandfrei. In einer koordinierten Kurve
+// haengen Drehrate, Fahrt und Schraeglage fest zusammen: tan(Schraeglage) = Drehrate * v / g.
+// Daraus laesst sich die Querneigung rechnen, genau wie die Nase aus dem Steigen.
+const QUER_FENSTER_MS = 600;    // Zeitfenster fuer die Drehrate
+const QUER_GRENZE = 60;         // Anzeige auf +/- 60 Grad begrenzt
+// Grosszuegige Schwelle: Ich rechne mit der Fahrt ueber Grund, nicht mit der Eigengeschwindigkeit.
+// Bei Wind weichen die voneinander ab, und der Fehler schlaegt auf die gerechnete Schraeglage durch.
+const QUER_DIFF_GRENZE = 20;    // Grad Unterschied, ab dem die gemeldete Querneigung nicht passt
+const QUER_DIFF_GUT = 10;       // darunter gilt sie wieder als brauchbar
+const QUER_V_MIN = 8;           // unter dieser Fahrt (m/s) ist eine Kurvenrechnung sinnlos
+
+// Schraeglage aus der Drehung des Kurses. Der Kurs wird fortlaufend gefuehrt (ohne Sprung bei
+// 359 -> 1), damit die Ausgleichsgerade sauber durchlaeuft.
+function querWinkel() {
+  const h = state.sim.querHist;
+  if (!h || h.length < 3) return null;
+  const dt = (h[h.length - 1].t - h[0].t) / 1000;
+  if (dt < 0.2) return null;
+  const v = (state.pos && Number.isFinite(state.pos.speed)) ? state.pos.speed : NaN;
+  if (!Number.isFinite(v)) return null;
+  if (v < QUER_V_MIN) return 0;
+  let st = 0, sk = 0, n = 0;
+  for (const p of h) { st += p.t; sk += p.k; n++; }
+  const tm = st / n, km = sk / n;
+  let oben = 0, unten = 0;
+  for (const p of h) { const dd = p.t - tm; oben += dd * (p.k - km); unten += dd * dd; }
+  if (!(unten > 0)) return null;
+  const gradJeS = oben / unten * 1000;
+  const w = Math.atan(gradJeS * Math.PI / 180 * v / 9.81) * 180 / Math.PI;
+  if (!Number.isFinite(w)) return null;
+  const r = clamp(w, -QUER_GRENZE, QUER_GRENZE);
+  state.sim.querLetzt = { w: r, t: performance.now() };
+  return r;
+}
+
+// Wacht ueber die gemeldete Querneigung: Passt sie nicht zu der Kurve, die tatsaechlich geflogen
+// wird, ist sie unbrauchbar. Geradeausflug faellt nicht auf - dort sind beide nahe null.
+function querWache(jetzt, q) {
+  const sm = state.sim, t = state.tilt;
+  if (!Number.isFinite(q)) return;
+  const soll = querWinkel();
+  if (!Number.isFinite(soll)) return;
+  const diff = Math.abs(q - soll);
+  if (!t.querErsatz) {
+    if (diff > QUER_DIFF_GRENZE) {
+      if (!sm.querVerdachtAt) sm.querVerdachtAt = jetzt;
+      else if (jetzt - sm.querVerdachtAt > NASE_PRUEF_MS) {
+        t.querErsatz = true; sm.querVerdachtAt = 0; sm.querGutAt = 0;
+        setStatus('Simulation: die gemeldete Querneigung passt nicht zur geflogenen Kurve - '
+          + 'gemeldet ' + Math.round(q) + ' Grad, aus Drehrate und Fahrt ergeben sich '
+          + Math.round(soll) + '. Die Querneigung wird jetzt gerechnet.', true);
+      }
+    } else sm.querVerdachtAt = 0;
+  } else {
+    if (diff < QUER_DIFF_GUT) {
+      if (!sm.querGutAt) sm.querGutAt = jetzt;
+      else if (jetzt - sm.querGutAt > NASE_HEIL_MS) {
+        t.querErsatz = false; sm.querGutAt = 0;
+        setStatus('Simulation: die Querneigung von fs2ff passt wieder zur Kurve.');
+      }
+    } else sm.querGutAt = 0;
+  }
+}
+
 function onSimAtt(d) {
   if (!Number.isFinite(d.bank_deg) || !Number.isFinite(d.pitch_deg)) return;
   // Werte kommen direkt vom Simulator (kein Sensorrauschen, keine Kalibrierung nötig wie beim
@@ -9851,8 +9921,24 @@ function onSimAtt(d) {
         : luecke;
     }
   }
-  // Erst pruefen, ob die gemeldete Nase ueberhaupt von einem Flugzeug stammen kann.
+  // Kurs fortlaufend mitschreiben - daraus kommt die Drehrate fuer die Querneigung.
+  if (Number.isFinite(d.heading_deg)) {
+    const qh = state.sim.querHist || (state.sim.querHist = []);
+    const letzt = qh.length ? qh[qh.length - 1] : null;
+    let kont = d.heading_deg;
+    if (letzt) kont = letzt.k + ((d.heading_deg - letzt.roh + 540) % 360) - 180;
+    qh.push({ t: jetzt, k: kont, roh: d.heading_deg });
+    while (qh.length > 4 && jetzt - qh[0].t > QUER_FENSTER_MS) qh.shift();
+  }
+  // Erst pruefen, ob die gemeldeten Werte ueberhaupt von einem Flugzeug stammen koennen.
   naseWache(jetzt, d.pitch_deg);
+  querWache(jetzt, d.bank_deg);
+  let qErsatz = t.querErsatz ? querWinkel() : null;
+  if (t.querErsatz && !Number.isFinite(qErsatz)) {
+    // Wie bei der Nase: nie zurueck auf den als unbrauchbar erkannten Wert.
+    const l = state.sim.querLetzt;
+    qErsatz = (l && performance.now() - l.t < BAHN_HALT_MS) ? l.w : 0;
+  }
   let ersatz = t.nasErsatz ? bahnWinkel() : null;
   if (t.nasErsatz && !Number.isFinite(ersatz)) {
     // Hier lag ein Fehler: Ohne frischen Bahnwinkel fiel die Anzeige auf die gemeldete Nase
@@ -9863,7 +9949,7 @@ function onSimAtt(d) {
     ersatz = (l && performance.now() - l.t < BAHN_HALT_MS) ? l.w : 0;
   }
   t.ziel = {
-    roll: clamp(d.bank_deg, -179, 179),
+    roll: Number.isFinite(qErsatz) ? qErsatz : clamp(d.bank_deg, -179, 179),
     pitch: Number.isFinite(ersatz) ? ersatz : clamp(d.pitch_deg, -85, 85),
     heading: Number.isFinite(d.heading_deg) ? d.heading_deg : (t.ziel ? t.ziel.heading : t.heading),
   };
@@ -10001,6 +10087,8 @@ function setSimMode(on) {
     state.tilt.nasErsatz = false; state.sim.nasHist = null; state.sim.bahnHist = null;
     state.sim.nasVerdachtAt = 0; state.sim.nasGutAt = 0; state.sim.attLuecke = 0;
     state.sim.bahnLetzt = null;
+    state.tilt.querErsatz = false; state.sim.querHist = null; state.sim.querLetzt = null;
+    state.sim.querVerdachtAt = 0; state.sim.querGutAt = 0;
     if (view3d.flugRaf) { cancelAnimationFrame(view3d.flugRaf); view3d.flugRaf = 0; }
     setFlightMode(false);
     drawGpsOnMap();
