@@ -9755,7 +9755,7 @@ const NASE_HEIL_MS = 5000;      // so lange muessen die Werte wieder ruhig sein
 // exakt und ohne Rauschen (am 27.12.2026 am Handy gemessen: 108 Pakete in 9 s, alle auf 0,1 m
 // gleich), anders als beim Geraete-GPS. Deshalb reicht ein kurzes Fenster - es halbiert mehr als
 // den Nachlauf: Bei 3000 ms hinkte die Nase rund 1,5 s hinterher und wirkte schleppend.
-const BAHN_FENSTER_MS = 800;
+const BAHN_FENSTER_MS = 400;
 const BAHN_V_MIN = 8;           // unter dieser Fahrt (m/s) ist ein Bahnwinkel bedeutungslos
 const BAHN_GRENZE = 30;         // Anzeige auf +/- 30 Grad begrenzt
 
@@ -9809,12 +9809,22 @@ function naseWache(jetzt, p) {
 function bahnWinkel() {
   const h = state.sim.bahnHist;
   if (!h || h.length < 4) return null;
-  const neu = h[h.length - 1], alt = h[0];
-  const dt = (neu.t - alt.t) / 1000;
-  if (dt < 0.4) return null;
-  const vs = (neu.a - alt.a) / dt;
-  if (!Number.isFinite(vs) || !Number.isFinite(neu.v)) return null;
+  const neu = h[h.length - 1];
+  const dt = (neu.t - h[0].t) / 1000;
+  if (dt < 0.25) return null;
+  if (!Number.isFinite(neu.v)) return null;
   if (neu.v < BAHN_V_MIN) return 0;
+  // Ausgleichsgerade durch alle Messpunkte statt Anfang gegen Ende. Das nutzt jeden Wert
+  // und druckt das Rauschen der Hoehenaufloesung um etwa die Wurzel aus ihrer Anzahl -
+  // dadurch darf das Fenster halb so lang sein, und der Nachlauf halbiert sich mit.
+  let st = 0, sa = 0, n = 0;
+  for (const p of h) { st += p.t; sa += p.a; n++; }
+  const tm = st / n, am = sa / n;
+  let oben = 0, unten = 0;
+  for (const p of h) { const d = p.t - tm; oben += d * (p.a - am); unten += d * d; }
+  if (!(unten > 0)) return null;
+  const vs = oben / unten * 1000;   // Meter je Sekunde
+  if (!Number.isFinite(vs)) return null;
   return clamp(Math.atan2(vs, neu.v) * 180 / Math.PI, -BAHN_GRENZE, BAHN_GRENZE);
 }
 
