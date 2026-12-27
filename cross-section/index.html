@@ -9738,7 +9738,11 @@ const NASE_RATE_GRENZE = 25;    // Grad je Sekunde, ab denen die gemeldete Nase 
 const NASE_RATE_GUT = 10;       // darunter gilt sie wieder als brauchbar
 const NASE_PRUEF_MS = 2500;     // so lange muss der Verdacht anhalten, bevor umgeschaltet wird
 const NASE_HEIL_MS = 5000;      // so lange muessen die Werte wieder ruhig sein
-const BAHN_FENSTER_MS = 3000;   // Zeitfenster, ueber das Steigen und Sinken gemittelt werden
+// Zeitfenster, ueber das Steigen und Sinken gemittelt werden. Beim Simulator kommt die Hoehe
+// exakt und ohne Rauschen (am 27.12.2026 am Handy gemessen: 108 Pakete in 9 s, alle auf 0,1 m
+// gleich), anders als beim Geraete-GPS. Deshalb reicht ein kurzes Fenster - es halbiert mehr als
+// den Nachlauf: Bei 3000 ms hinkte die Nase rund 1,5 s hinterher und wirkte schleppend.
+const BAHN_FENSTER_MS = 1200;
 const BAHN_V_MIN = 8;           // unter dieser Fahrt (m/s) ist ein Bahnwinkel bedeutungslos
 const BAHN_GRENZE = 30;         // Anzeige auf +/- 30 Grad begrenzt
 
@@ -9786,7 +9790,7 @@ function bahnWinkel() {
   if (!h || h.length < 4) return null;
   const neu = h[h.length - 1], alt = h[0];
   const dt = (neu.t - alt.t) / 1000;
-  if (dt < 1) return null;
+  if (dt < 0.4) return null;
   const vs = (neu.a - alt.a) / dt;
   if (!Number.isFinite(vs) || !Number.isFinite(neu.v)) return null;
   if (neu.v < BAHN_V_MIN) return 0;
