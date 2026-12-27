@@ -9736,6 +9736,14 @@ const ATT_STARR_V_MS = 5;      // ab diesem Tempo kann die Lage nicht unveraende
 // steht deshalb gut sichtbar im Bild.
 const NASE_RATE_GRENZE = 25;    // Grad je Sekunde, ab denen die gemeldete Nase unglaubwuerdig ist
 const NASE_RATE_GUT = 10;       // darunter gilt sie wieder als brauchbar
+// Zweite, physikalische Pruefung. Die Ratenpruefung oben faengt den schnellen Saegezahn, aber am
+// 27.12.2026 kam derselbe Fehler nach einem MSFS-Neustart als LANGSAME Rampe wieder: 0,47 Grad je
+// Sekunde, bis auf 81 Grad hoch, waehrend das Flugzeug stand. Zu langsam fuer die Ratenpruefung.
+// Deshalb hier der Vergleich mit dem Bahnwinkel: Zwischen der Nase und der Richtung des Flugwegs
+// liegt der Anstellwinkel, und der bleibt im normalen Flug weit unter 25 Grad. Am Boden ist der
+// Bahnwinkel null, dort schlaegt die Pruefung also schon bei einer Nase ueber 25 Grad an.
+const NASE_DIFF_GRENZE = 25;    // Grad Unterschied zum Bahnwinkel, ab dem die Nase unglaubwuerdig ist
+const NASE_DIFF_GUT = 12;       // darunter gilt sie wieder als brauchbar
 const NASE_PRUEF_MS = 2500;     // so lange muss der Verdacht anhalten, bevor umgeschaltet wird
 const NASE_HEIL_MS = 5000;      // so lange muessen die Werte wieder ruhig sein
 // Zeitfenster, ueber das Steigen und Sinken gemittelt werden. Beim Simulator kommt die Hoehe
@@ -9762,18 +9770,26 @@ function naseWache(jetzt, p) {
   }
   if (!n) return;
   const rate = summe / n;
+  // Zweites Signal: Wie weit liegt die gemeldete Nase vom Bahnwinkel entfernt?
+  const bahn = bahnWinkel();
+  const diff = Number.isFinite(bahn) ? Math.abs(p - bahn) : null;
+  const unplausibel = rate > NASE_RATE_GRENZE || (diff !== null && diff > NASE_DIFF_GRENZE);
+  const wiederGut = rate < NASE_RATE_GUT && (diff === null || diff < NASE_DIFF_GUT);
   if (!t.nasErsatz) {
-    if (rate > NASE_RATE_GRENZE) {
+    if (unplausibel) {
       if (!sm.nasVerdachtAt) sm.nasVerdachtAt = jetzt;
       else if (jetzt - sm.nasVerdachtAt > NASE_PRUEF_MS) {
         t.nasErsatz = true; sm.nasVerdachtAt = 0; sm.nasGutAt = 0;
-        setStatus('Simulation: fs2ff meldet keine brauchbare Laengsneigung (' + Math.round(rate)
-          + ' Grad je Sekunde). Die Nase wird jetzt aus Hoehenaenderung und Fahrt gerechnet - das ist'
-          + ' der Bahnwinkel, nicht die Lage des Flugzeugs.', true);
+        const grund = rate > NASE_RATE_GRENZE
+          ? 'sie springt mit ' + Math.round(rate) + ' Grad je Sekunde'
+          : 'sie weicht ' + Math.round(diff) + ' Grad vom Flugweg ab';
+        setStatus('Simulation: fs2ff meldet keine brauchbare Laengsneigung - ' + grund
+          + '. Die Nase wird jetzt aus Hoehenaenderung und Fahrt gerechnet - das ist der Bahnwinkel,'
+          + ' nicht die Lage des Flugzeugs.', true);
       }
     } else sm.nasVerdachtAt = 0;
   } else {
-    if (rate < NASE_RATE_GUT) {
+    if (wiederGut) {
       if (!sm.nasGutAt) sm.nasGutAt = jetzt;
       else if (jetzt - sm.nasGutAt > NASE_HEIL_MS) {
         t.nasErsatz = false; sm.nasGutAt = 0;
