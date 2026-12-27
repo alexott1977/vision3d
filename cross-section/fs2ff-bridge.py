@@ -59,6 +59,7 @@ _seq_gps = 0         # eigener Zaehler je Art, damit die schnelle Lage nicht
 _seq_att = 0         # auf die langsamere Position warten muss
 _zaehler = {"xgps": 0, "xatt": 0, "xtraffic": 0, "unbekannt": 0, "fehler": 0}
 _mitschrift = None   # offene Datei, wenn --mitschrift gesetzt ist
+_absender = {}       # Adresse -> Anzahl Pakete; zeigt, ob mehr als ein Programm sendet
 _mit_rest = 0
 
 
@@ -102,7 +103,7 @@ def udp_listener():
         # Auffangnetz um den ganzen Durchlauf: ein einzelnes krummes Datagramm
         # darf diesen Faden nie beenden, sonst friert die Anzeige stumm ein.
         try:
-            data, _addr = sock.recvfrom(MAX_DATAGRAMM)
+            data, absender = sock.recvfrom(MAX_DATAGRAMM)
             text = data.decode("ascii", errors="ignore").strip()
             parts = text.split(",")
             if not parts or not parts[0]:
@@ -129,9 +130,13 @@ def udp_listener():
                 continue
             else:
                 _zaehler["unbekannt"] += 1
+            # Absender mitzaehlen: Senden zwei Programme gleichzeitig (etwa eine alte und eine
+            # neue fs2ff-Fassung), vermischen sich ihre Werte und sehen aus wie ein kaputtes Feld.
+            _absender[absender] = _absender.get(absender, 0) + 1
             if _mitschrift is not None and _mit_rest > 0 and not head.startswith("XTRAFFIC"):
                 _mit_rest -= 1
-                _mitschrift.write("%.3f %s\n" % (time.time(), text[:300]))
+                _mitschrift.write("%.3f von %s:%d  %s\n"
+                                  % (time.time(), absender[0], absender[1], text[:300]))
                 _mitschrift.flush()
         except Exception as e:      # noqa: BLE001 - bewusst alles auffangen
             _zaehler["fehler"] += 1
@@ -230,8 +235,17 @@ def bericht():
         if att:
             lage = "  Lage: Kurs %.0f  Laengsneigung %.1f  Querneigung %.1f" % (
                 att["heading_deg"], att["pitch_deg"], att["bank_deg"])
-        print("[fs2ff-bridge] %4.1f Lage/s  %4.1f Pos/s  Fehler %d%s"
-              % (d_att / 10.0, d_gps / 10.0, jetzt["fehler"], lage))
+        # Mehr als ein Absender ist fast immer die Erklaerung fuer scheinbar wirre Werte:
+        # zwei Programme schicken abwechselnd ihre eigene Lage auf denselben Port.
+        quellen = ""
+        if len(_absender) > 1:
+            liste = ", ".join("%s:%d (%d)" % (a[0], a[1], n) for a, n in sorted(_absender.items()))
+            quellen = "  ACHTUNG %d Absender: %s" % (len(_absender), liste)
+        elif len(_absender) == 1:
+            a = next(iter(_absender))
+            quellen = "  Absender %s:%d" % (a[0], a[1])
+        print("[fs2ff-bridge] %4.1f Lage/s  %4.1f Pos/s  Fehler %d%s%s"
+              % (d_att / 10.0, d_gps / 10.0, jetzt["fehler"], lage, quellen))
         letzte = jetzt
 
 
