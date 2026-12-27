@@ -5583,7 +5583,7 @@ function routeSAtLatLng(lat, lon) {
 }
 
 // Gelände-Netz um die Strecke aus dem Datenpaket (TERRAIN, sonst HSURF)
-const MESH_UEBER_KM = 5;   // so weit reicht das Geländeband über Start und Ziel hinaus
+const MESH_UEBER_KM = 30;   // so weit reicht das Geländeband über Start und Ziel hinaus
 function buildTerrain(T) {
   const v = view3d;
   const total = state.route.length;
@@ -5600,8 +5600,11 @@ function buildTerrain(T) {
     for (let k = 0; k < 30; k++) offs.push(5.5 + k * 0.5);
   }
   const NX = offs.length;
-  // Ein Stück über beide Enden hinaus, damit der Zielflugplatz nicht auf der Schnittkante
-  // liegt. Bewusst knapp: 5 km reichen, damit der Platz und sein Umfeld im Bild stehen.
+  // Über beide Enden hinaus, damit der Zielflugplatz nicht auf der Schnittkante liegt.
+  // 30 km, weil 5 km fuer ein Durchstarten, eine Platzrunde oder einen Fehlanflug nicht
+  // reichen - dahinter endete der Boden, und die Kartentextur (die sich nach der Ausdehnung
+  // des Netzes richtet) endete mit ihm. Gemessen am 27.12.2026: auf dem Telefon kostet das
+  // bei 56 km Strecke rund 250 zusaetzliche Reihen, also etwa 1 MB.
   const S0 = -MESH_UEBER_KM, S1 = total + MESH_UEBER_KM;
   const nA = Math.ceil((S1 - S0) / DS) + 1;
   const rows = new Float32Array(nA * 4);   // je Reihe: Mitte und Richtung der Strecke, siehe meshTopAt()
