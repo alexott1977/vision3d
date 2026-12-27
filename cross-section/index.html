@@ -9690,73 +9690,107 @@ function onSimGps(d) {
   // Geräte-GPS) – anders als bei onFix() keine Geoid-Umrechnung nötig.
   state.pos = { lat: d.lat, lon: d.lon, alt: d.alt_m, acc: 3, heading: d.track_deg, speed: d.gs_mps, ts: Date.now() };
   if (view3d.posOverride) view3d.posOverride = false;
-  drawGpsOnMap();
-  if (view3d.terrainTexOn && view3d.terrainMesh) applyTerrainTexture();
-  if (state.route) {
-    if (view3d.flight) setActiveLeg(); else drawSection();
-    if (view3d.THREE && view3d.sv && !view3d.over) update3d({ light: true });
-  }
+  // Fruehere Fassung zeichnete hier sofort: Karte, Schnitt und 3D-Bild, bei jedem Paket.
+  // Zusammen mit der Lage kamen so rund 48 Zeichenauftraege je Sekunde zustande, mehr als
+  // das Geraet darstellen kann - das Bild lief dann unregelmaessig und wirkte wie Ruetteln.
+  // Jetzt wird nur angemeldet; die Schleife unten zeichnet hoechstens einmal je Bild.
+  view3d.posNeu = true;
+  flugLauf();
 }
+// Zeitkonstante der Glättung. fs2ff schickt die Lage in Sprüngen von rund 100 ms;
+// ohne Zwischenwerte ruckelt das Bild sichtbar. 90 ms glätten das weg und bleiben
+// kurz genug, dass keine spürbare Verzögerung entsteht.
+const ATT_TAU_MS = 90;
+// Nach dieser Zeit ohne neue Lage gilt sie als veraltet. Ein stehengebliebener
+// künstlicher Horizont ist gefährlicher als gar keiner: er sieht gleich aus,
+// zeigt aber die Lage von vorhin.
+const ATT_ALT_MS = 3000;
+
 function onSimAtt(d) {
   if (!Number.isFinite(d.bank_deg) || !Number.isFinite(d.pitch_deg)) return;
   // Werte kommen direkt vom Simulator (kein Sensorrauschen, keine Kalibrierung nötig wie beim
-  // Lagesensor des Geräts) – unverändert übernehmen.
-  state.tilt.roll = clamp(d.bank_deg, -80, 80);
-  state.tilt.pitch = clamp(d.pitch_deg, -45, 45);
-  if (Number.isFinite(d.heading_deg)) state.tilt.heading = d.heading_deg;
-  state.tilt.active = true;
-  scheduleTilt();
-}
-// Anleitung beim Einschalten der Simulation. Die Einstellungen sind am Quelltext von fs2ff 1.8.6 geprüft
-// (github.com/jeffdamp-wave/fs2ff): „Use GDL90 Protocol“ ist dort voreingestellt, die Brücke versteht aber nur
-// das X-Plane-Format auf Port 49002. Das ursprüngliche fs2ff verbindet sich mit MSFS 2024 nicht mehr.
-function showSimHelp() {
-  if (document.getElementById('simHelp')) return;
-  const d = document.createElement('dialog');
-  d.id = 'simHelp';
-  d.className = 'askbox simhelp';
-  d.innerHTML = `<p><b>Mit dem Flugsimulator MSFS 2024 verbinden</b></p>
-    <p>Am einfachsten läuft alles auf demselben PC: Simulator, fs2ff, Brücke und diese Seite.</p>
-    <ol>
-      <li><b>MSFS 2024</b> starten und einen Flug laden.</li>
-      <li><b>fs2ff</b> starten (<a href="https://github.com/jeffdamp-wave/fs2ff/releases" target="_blank" rel="noopener">Download</a>). Für MSFS 2024 brauchst du Version 1.8.5 oder neuer, das alte fs2ff 0.1.14 verbindet sich nicht mehr.</li>
-      <li>In fs2ff rechts auf <b>SETTINGS</b> klicken und einmalig einstellen:
-        <ul>
-          <li><b>DEVICE IP</b>: <code>127.0.0.1</code></li>
-          <li><b>Position</b> und <b>Attitude</b>: Haken an</li>
-          <li><b>Use GDL90 Protocol</b>: Haken <b>aus</b></li>
-        </ul></li>
-      <li>In fs2ff auf <b>Connect</b> klicken, bis dort „CONNECTED“ steht.</li>
-      <li><b>Brücke</b> starten: <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> herunterladen und doppelt anklicken (braucht <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python 3</a>). Das schwarze Fenster offen lassen.</li>
-    </ol>
-    <p><b>App auf dem Handy oder Tablet, MSFS auf dem PC</b> (beide im selben WLAN)</p>
-    <ul>
-      <li><b>Android:</b> <a href="https://play.google.com/store/apps/details?id=ru.iiec.pydroid3" target="_blank" rel="noopener">Pydroid 3</a> installieren, dort <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> öffnen und starten.</li>
-      <li><b>iPhone/iPad:</b> <a href="https://apps.apple.com/app/carnets-jupyter/id1450994949" target="_blank" rel="noopener">Carnets – Jupyter</a> installieren, Inhalt der <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> in ein Notebook einfügen und starten.</li>
-      <li>In fs2ff am PC bei <b>DEVICE IP</b> die WLAN-Adresse des Handys eintragen, nicht <code>127.0.0.1</code>.</li>
-    </ul>
-    <p>Beides ist nicht mit echten Geräten getestet. Auf dem iPhone/iPad klappt die Verbindung derzeit wahrscheinlich nicht: Safari sperrt sie, und iOS hält Carnets im Hintergrund an.</p>
-    <p>Fragt der Browser nach Zugriff auf das lokale Netzwerk oder auf Geräte, bitte zulassen.</p>
-    <p class="simstate" role="status"></p>
-    <div class="askbtns"><button type="button" class="primary">Schließen</button></div>`;
-  const out = d.querySelector('.simstate');
-  const show = () => {
-    const m = state.sim;
-    const [cls, t] = Date.now() - (m.gotAt || 0) < 5000 ? ['ok', 'Verbunden: Position kommt aus dem Simulator.']
-      : m.es && m.es.readyState === 1 ? ['wait', 'Brücke gefunden, es kommen noch keine Daten von fs2ff (Schritte 1 bis 4 prüfen).']
-      : ['wait', 'Noch keine Brücke gefunden (Schritt 5).'];
-    out.className = `simstate ${cls}`;
-    if (out.textContent !== t) out.textContent = t;
+  // Lagesensor des Geräts). Die Grenzen sind weit gesteckt: sie sollen nur Unsinn abfangen,
+  // nicht eine echte steile Lage beschneiden – beschnitten sähe sie aus wie eine echte Messung.
+  const t = state.tilt;
+  t.ziel = {
+    roll: clamp(d.bank_deg, -179, 179),
+    pitch: clamp(d.pitch_deg, -85, 85),
+    heading: Number.isFinite(d.heading_deg) ? d.heading_deg : (t.ziel ? t.ziel.heading : t.heading),
   };
-  const timer = setInterval(show, 1000);
-  d.querySelector('button').addEventListener('click', () => d.close());
-  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });   // Klick neben das Fenster
-  d.addEventListener('close', () => { clearInterval(timer); d.remove(); });
-  document.body.appendChild(d);
-  show();
-  d.showModal();
-  d.scrollTop = 0;
+  state.sim.attAt = performance.now();
+  if (t.alt) { t.alt = false; setStatus('Simulation: Lagedaten kommen wieder.'); }
+  if (!t.active) {            // erster Satz: ohne Anlauf sofort übernehmen
+    t.roll = t.ziel.roll; t.pitch = t.ziel.pitch; t.heading = t.ziel.heading;
+    t.active = true;
+  }
+  flugLauf();
 }
+
+// Eine einzige Schleife fuer Lage und Position. Sie glaettet den Sprung zwischen zwei
+// Lagepaketen, haelt die teuren Teile (Karte, Schnitt, Kartenkacheln) auf einem ruhigen
+// Takt und zeichnet das Bild hoechstens einmal je Bildschirmbild. Vorher zeichneten
+// Lage und Position unabhaengig voneinander, was sich gegenseitig ausbremste.
+const POS_SCHWER_MS = 200;   // Karte, Schnitt und Kacheln hoechstens 5-mal je Sekunde
+
+function flugLauf() {
+  const v = view3d;
+  if (v.flugRaf || !state.sim.on) return;
+  const schritt = (jetzt) => {
+    v.flugRaf = 0;
+    if (!state.sim.on) return;
+    const t = state.tilt;
+    const dt = Math.min(200, jetzt - (v.flugLetzt || jetzt));
+    v.flugLetzt = jetzt;
+    let weiter = false, malen = false;
+
+    if (t.ziel) {
+      const seit = jetzt - (state.sim.attAt || 0);
+      if (seit > ATT_ALT_MS) {
+        // Keine neuen Lagedaten: nicht weiter so tun, als waere die alte Lage die jetzige.
+        if (!t.alt) {
+          t.alt = true;
+          setStatus('Simulation: keine Lagedaten mehr \u2013 der Horizont wird eingeebnet, bis wieder welche kommen.', true);
+        }
+        t.ziel = { roll: 0, pitch: 0, heading: t.ziel.heading };
+      }
+      const f = 1 - Math.exp(-dt / ATT_TAU_MS);
+      t.roll += (t.ziel.roll - t.roll) * f;
+      t.pitch += (t.ziel.pitch - t.pitch) * f;
+      if (Number.isFinite(t.ziel.heading)) {
+        // Kurs ueber die kurze Seite drehen, sonst laeuft das Bild bei 359 -> 1 einmal herum
+        const dh = ((t.ziel.heading - (t.heading || 0) + 540) % 360) - 180;
+        t.heading = (((t.heading || 0) + dh * f) % 360 + 360) % 360;
+      }
+      const dhz = Number.isFinite(t.ziel.heading)
+        ? Math.abs(((t.ziel.heading - t.heading + 540) % 360) - 180) : 0;
+      const ruht = Math.abs(t.ziel.roll - t.roll) < 0.05
+        && Math.abs(t.ziel.pitch - t.pitch) < 0.05 && dhz < 0.05;
+      if (!ruht) { weiter = true; malen = true; }
+      if (seit <= ATT_ALT_MS) weiter = true;   // solange Daten kommen, weiter mitlaufen
+    }
+
+    if (v.posNeu) {
+      v.posNeu = false;
+      malen = true;
+      const ms = Date.now();
+      if (ms - (v.posSchwerAt || 0) >= POS_SCHWER_MS) {
+        v.posSchwerAt = ms;
+        drawGpsOnMap();
+        if (v.terrainTexOn && v.terrainMesh) applyTerrainTexture();
+        if (state.route) { if (v.flight) setActiveLeg(); else drawSection(); }
+      }
+    }
+
+    if (malen && view3d.THREE && v.sv && !v.over && show3d()) {
+      v.tiltShown = { roll: t.roll, pitch: t.pitch, heading: t.heading };
+      update3d({ light: true, att: true });
+    }
+    if (weiter) v.flugRaf = requestAnimationFrame(schritt);
+  };
+  v.flugLetzt = performance.now();
+  v.flugRaf = requestAnimationFrame(schritt);
+}
+
 function setSimMode(on) {
   const cb = document.getElementById('flySim');
   if (on) {
@@ -9789,6 +9823,8 @@ function setSimMode(on) {
     state.sim.on = false;
     state.pos = null;
     state.tilt.active = false;
+    state.tilt.ziel = null; state.tilt.alt = false;
+    if (view3d.flugRaf) { cancelAnimationFrame(view3d.flugRaf); view3d.flugRaf = 0; }
     setFlightMode(false);
     drawGpsOnMap();
     if (state.route) { setView(0, state.route.length); if (view3d.THREE) update3d(); }
