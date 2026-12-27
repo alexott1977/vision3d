@@ -9705,6 +9705,13 @@ const ATT_TAU_MS = 90;
 // künstlicher Horizont ist gefährlicher als gar keiner: er sieht gleich aus,
 // zeigt aber die Lage von vorhin.
 const ATT_ALT_MS = 3000;
+// Der gefaehrlichere Fall: Es kommen weiter Pakete, aber mit immer demselben Inhalt.
+// Genau so verhaelt sich fs2ff, wenn es den Draht zum Simulator verliert - es sendet
+// munter weiter, nur eben den letzten bekannten Stand. Fuer die Wache oben sieht das
+// aus wie frische Daten. Am Boden ist eine unveraenderte Lage normal, deshalb wird
+// hier nur berichtet; erst wenn das Flugzeug dabei faehrt, ist es sicher falsch.
+const ATT_STARR_MS = 12000;
+const ATT_STARR_V_MS = 5;      // ab diesem Tempo kann die Lage nicht unveraendert bleiben
 
 function onSimAtt(d) {
   if (!Number.isFinite(d.bank_deg) || !Number.isFinite(d.pitch_deg)) return;
@@ -9717,7 +9724,16 @@ function onSimAtt(d) {
     pitch: clamp(d.pitch_deg, -85, 85),
     heading: Number.isFinite(d.heading_deg) ? d.heading_deg : (t.ziel ? t.ziel.heading : t.heading),
   };
-  state.sim.attAt = performance.now();
+  const jetzt = performance.now();
+  state.sim.attAt = jetzt;
+  // Merken, wann sich der Inhalt zuletzt wirklich geaendert hat - nicht, wann zuletzt
+  // ein Paket kam. Das sind zwei verschiedene Dinge, und nur das erste zaehlt.
+  const abdruck = `${d.heading_deg}|${d.pitch_deg}|${d.bank_deg}`;
+  if (abdruck !== state.sim.attAbdruck) {
+    state.sim.attAbdruck = abdruck;
+    state.sim.attNeuAt = jetzt;
+    if (t.starr) { t.starr = false; setStatus('Simulation: die Lage bewegt sich wieder.'); }
+  }
   if (t.alt) { t.alt = false; setStatus('Simulation: Lagedaten kommen wieder.'); }
   if (!t.active) {            // erster Satz: ohne Anlauf sofort übernehmen
     t.roll = t.ziel.roll; t.pitch = t.ziel.pitch; t.heading = t.ziel.heading;
@@ -9752,6 +9768,20 @@ function flugLauf() {
           setStatus('Simulation: keine Lagedaten mehr \u2013 der Horizont wird eingeebnet, bis wieder welche kommen.', true);
         }
         t.ziel = { roll: 0, pitch: 0, heading: t.ziel.heading };
+      }
+      // Erstarrte Werte melden. Nicht einebnen: am Boden ist das voellig normal,
+      // und ein eingeebneter Horizont waere dann selbst die Falschaussage.
+      const starrSeit = jetzt - (state.sim.attNeuAt || jetzt);
+      const faehrt = state.pos && Number.isFinite(state.pos.speed) && state.pos.speed > ATT_STARR_V_MS;
+      if (starrSeit > ATT_STARR_MS && seit <= ATT_ALT_MS) {
+        if (!t.starr) {
+          t.starr = true;
+          setStatus(faehrt
+            ? `Simulation: die Lage steht seit ${Math.round(starrSeit / 1000)} s auf demselben Wert, `
+              + 'obwohl das Flugzeug f\u00e4hrt \u2013 fs2ff hat wohl die Verbindung zum Simulator verloren.'
+            : `Simulation: die Lage steht seit ${Math.round(starrSeit / 1000)} s unver\u00e4ndert. `
+              + 'Steht das Flugzeug, oder hat fs2ff die Verbindung zum Simulator verloren?', faehrt);
+        }
       }
       const f = 1 - Math.exp(-dt / ATT_TAU_MS);
       t.roll += (t.ziel.roll - t.roll) * f;
@@ -9823,7 +9853,8 @@ function setSimMode(on) {
     state.sim.on = false;
     state.pos = null;
     state.tilt.active = false;
-    state.tilt.ziel = null; state.tilt.alt = false;
+    state.tilt.ziel = null; state.tilt.alt = false; state.tilt.starr = false;
+    state.sim.attAbdruck = null; state.sim.attNeuAt = 0;
     if (view3d.flugRaf) { cancelAnimationFrame(view3d.flugRaf); view3d.flugRaf = 0; }
     setFlightMode(false);
     drawGpsOnMap();
