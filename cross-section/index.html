@@ -311,8 +311,12 @@
     #status.error { color: #ff8a80; }
     #info { font-size: 13px; color: #c7d3ea; background: rgba(16,24,46,.9); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; white-space: pre-line; line-height: 1.6; }
     .hint { font-size: 11.5px; color: #7483a4; margin: 10px 2px 0; }
-    .me-dot { width: 18px; height: 18px; border-radius: 50%; background: #ffeb3b; border: 3px solid #111; box-shadow: 0 0 0 4px rgba(255,235,59,.25); position: relative; }
-    .me-dot.h::before { content: ""; position: absolute; left: 4px; top: -12px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 10px solid #ffeb3b; }
+    /* Eigene Position als Flugzeug, nicht als Punkt: Die Nase zeigt den Kurs ueber Grund.
+       Ohne bekannten Kurs (im Stand liefert das GPS keinen) wird das Symbol blass und zeigt
+       nach oben - es soll dann keine Richtung behaupten. */
+    .me-plane { width: 30px; height: 30px; filter: drop-shadow(0 0 3px rgba(0,0,0,.9)); }
+    .me-plane svg { display: block; width: 30px; height: 30px; }
+    .me-plane.ohne { opacity: .55; }
     .wp-label { background: rgba(7,13,28,.85); color: #fff; border: 1px solid #e040fb; border-radius: 6px; font-weight: 800; font-size: 12px; padding: 1px 5px; box-shadow: none; }
     .simhelp { width: min(94vw, 540px); max-height: 88vh; max-height: 88dvh; overflow: auto; }
     .simhelp ol { margin: 8px 0; padding-left: 22px; } .simhelp ul { margin: 4px 0; padding-left: 18px; } .simhelp li { margin: 5px 0; line-height: 1.4; }
@@ -547,6 +551,16 @@
     <h4>Route &amp; Karte</h4>
     <ul>
       <li>Route: ICAO-Codes oder Koordinaten (durch Leerzeichen getrennt, Koordinaten z. B. „47.52N,11.20E") eingeben, dann <b>Route</b>.</li>
+      <li><b>Wegpunkte eingeben:</b> Ins Suchfeld passt alles, was einen Namen hat – Flugplätze
+        (<b>EDJA</b>), Funkfeuer (<b>KPT</b> für das VOR Kempten), IFR-Wegpunkte
+        (<b>JA438</b>, <b>JA430</b>) und Meldepunkte. Meldepunkte haben eine
+        Kurzform: die letzten zwei Buchstaben der Flugplatzkennung, dann der erste Buchstabe des
+        Punktes, dazu seine Ziffer. <b>Sierra</b> bei Memmingen EDJA ist also <b>JAS</b>,
+        <b>November 2</b> dort <b>JAN2</b>, Sierra bei Stuttgart EDDS <b>DSS</b>. Eindeutig geht
+        auch <b>EDJA/SIERRA</b>. Hinter jedem Vorschlag steht, worum es sich handelt.
+        Die Liste der IFR-Wegpunkte stammt von opennav und enthält die zivilen Punkte über
+        Deutschland; rein militärische Anflugpunkte (etwa TUVEX oder INGEK bei Laupheim)
+        sind nicht dabei – die gehen nur über ihre Koordinaten.</li>
       <li><b>Luftraumwarnung:</b> Mit „GPS an“ oder Simulation warnt die App rund <b>2 Minuten</b> vor dem Einflug mit Ton, Name, Klasse und Frequenz. Gerechnet wird geradeaus mit deinem Kurs, deiner Fahrt und Steigrate. Gewarnt wird vor Luftraum A bis D, Kontrollzonen, RMZ, TMZ sowie Sperr- und Beschränkungsgebieten. Auf dem Handy muss die App dafür sichtbar sein. Die Höhe ist die GPS-Höhe, ob ein Gebiet gerade aktiv ist, weiß die App nicht.</li>
       <li><b>Platzfrequenzen:</b> An den Flugplätzen steht die Frequenz vom <b>Tower</b> (TWR), ohne Tower die von Info oder Radio. Beim Hineinzoomen erscheinen mehr Plätze. Quelle: open flightmaps, vor dem Flug mit der AIP vergleichen.</li>
       <li><b>Neue Route:</b> Ohne Route einfach auf die Karte tippen: zuerst der <b>Start</b> (rot), dann das <b>Ziel</b> (gelb). Flugplätze, IFR-Wegpunkte (VOR/NDB) und GAFOR-Routen lassen sich direkt antippen.</li>
@@ -613,7 +627,7 @@
     </div>
   </div>
   <div class="row routeedit">
-    <input id="wpIn" class="wide" type="text" placeholder="Flugplatz suchen (Name/ICAO) oder 47.52N,11.20E" autocomplete="off" aria-label="Flugplatz suchen oder Wegpunkt hinzufügen" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="apSuggest">
+    <input id="wpIn" class="wide" type="text" placeholder="Flugplatz, Wegpunkt oder Meldepunkt – z. B. EDJA, KPT, JA438, JAS" autocomplete="off" aria-label="Flugplatz, Navaid, IFR-Wegpunkt oder Meldepunkt suchen und zur Route hinzufügen" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="apSuggest">
     <button id="routeClear" type="button" title="Route leeren">✕ Leeren</button>
   </div>
   <div id="apSuggest" class="apsug routeedit" role="listbox" aria-label="Flugplatz-Vorschläge" hidden></div>
@@ -2187,15 +2201,62 @@ function nameTokens(tokens) {
 }
 function tokenName(tok) { return parseToken(tok).kind === 'pt' ? (ptNames[tok] || tok) : tok; }
 
+// Kurzform eines Meldepunkts, wie sie im Funk gesprochen wird: die letzten zwei Buchstaben der
+// Flugplatzkennung, dann der erste Buchstabe des Meldepunkts, dazu seine Ziffer, falls eine da
+// ist. EDJA + SIERRA wird JAS, EDJA + NOVEMBER2 wird JAN2, EDDS + SIERRA wird DSS. Plaetze ohne
+// ICAO-Kennung (im Datensatz etwa DE-0039) bekommen keine Kurzform.
+// Kennung eines IFR-Wegpunkts. Sie liegen als Feld [Kennung, Breite, Laenge, Land] vor,
+// nicht als Objekt - das kostete beim ersten Anlauf alle Treffer.
+function ifrId(x) { return String((Array.isArray(x) ? x[0] : x && x.ident) || ''); }
+function ifrLat(x) { return Array.isArray(x) ? x[1] : x && x.lat; }
+function ifrLon(x) { return Array.isArray(x) ? x[2] : x && x.lon; }
+
+function meldeKurz(p) {
+  const ap = String(p && p.ap || '').toUpperCase();
+  if (!/^[A-Z]{4}$/.test(ap)) return '';
+  const m = String(p.n || '').toUpperCase().match(/^([A-Z])[A-Z]*?(\d*)$/);
+  return m ? ap.slice(2) + m[1] + m[2] : '';
+}
+
+// Ein Kuerzel aus der Routeneingabe zu einem Punkt machen. Bis zum 28.12.2026 kannte die Eingabe
+// nur Flugplaetze und Koordinaten; Navaids wie KPT, IFR-Wegpunkte wie TUVEX und Meldepunkte
+// liefen in die Meldung "Flugplatz nicht enthalten". Reihenfolge: Flugplatz, Navaid,
+// IFR-Wegpunkt, Meldepunkt. "EDJA/SIERRA" waehlt einen Meldepunkt an einem bestimmten Platz.
+function findeWegpunkt(roh) {
+  const t = String(roh || '').toUpperCase();
+  const liste = meldePkte || [];
+  const schraeg = t.split('/');
+  if (schraeg.length === 2 && schraeg[0] && schraeg[1]) {
+    const m = liste.find((x) => String(x.ap || '').toUpperCase() === schraeg[0]
+      && String(x.n || '').toUpperCase().startsWith(schraeg[1]));
+    if (m) return { code: meldeKurz(m) || m.n, lat: m.lat, lon: m.lon };
+    return null;
+  }
+  const ap = state.airports && state.airports.get(t);
+  if (ap) return { code: ap.code, lat: ap.lat, lon: ap.lon };
+  const nav = (state.navAll || []).find((n) => String(n.ident || '').toUpperCase() === t);
+  if (nav) return { code: nav.ident, lat: nav.lat, lon: nav.lon };
+  const w = (ifrWp || []).find((x) => ifrId(x).toUpperCase() === t);
+  if (w) return { code: ifrId(w), lat: ifrLat(w), lon: ifrLon(w) };
+  let m = liste.find((x) => meldeKurz(x) === t);
+  if (!m) m = liste.find((x) => String(x.n || '').toUpperCase() === t);
+  if (m) return { code: meldeKurz(m) || m.n, lat: m.lat, lon: m.lon };
+  return null;
+}
+
 function buildRoute(tokens) {
   nameTokens(tokens);
   const pts = [];
   for (const tok of tokens) {
     const p = parseToken(tok);
     if (p.kind === 'icao') {
-      const ap = state.airports.get(p.code);
-      if (!ap) throw new Error(`Flugplatz „${p.code}“ ist im Datenpaket nicht enthalten.`);
-      pts.push({ code: ap.code, lat: ap.lat, lon: ap.lon, token: tok });
+      const w = findeWegpunkt(p.code);
+      if (!w) {
+        throw new Error(`„${p.code}“ ist nicht bekannt – weder Flugplatz noch Navaid, `
+          + `IFR-Wegpunkt oder Meldepunkt. Meldepunkte gehen als Kurzform (JAS) oder `
+          + `als EDJA/SIERRA.`);
+      }
+      pts.push({ code: w.code, lat: w.lat, lon: w.lon, token: tok });
     } else {
       // Außerhalb des Modellgebiets ist die Strecke erlaubt, nur ohne Wetter und ohne Querschnitt.
       pts.push({ code: ptNames[tok], lat: p.lat, lon: p.lon, token: tok });
@@ -2380,10 +2441,16 @@ function meldeRoute() {
   } catch (e) { /* Speicher voll oder gesperrt: dann eben ohne */ }
 }
 
-function runRoute() {
+async function runRoute() {
   if (!state.manifest) { checkNet(); return; }
   try {
     state.tokens = tokenize(el.route.value);
+    // IFR-Wegpunkte und Meldepunkte nur dann nachladen, wenn ein Kuerzel dabei ist, das weder
+    // Koordinate noch bekannter Flugplatz ist - sonst kostet jede Eingabe unnoetig Zeit.
+    if (state.tokens.some((t) => !COORD_RE.test(t) && !(state.airports && state.airports.get(String(t).toUpperCase())))) {
+      setStatus('Wegpunkte werden nachgeschlagen …');
+      await Promise.all([ladeIfrWp().catch(() => null), ladeMeldePkte().catch(() => null)]);
+    }
     const was = state.route && state.route.tokens.join(' ');
     state.route = buildRoute(state.tokens);
     if (was !== state.route.tokens.join(' ')) el.wxOut.hidden = true;   // Warnungen der vorigen Strecke
@@ -2916,7 +2983,7 @@ function addWaypointFromInput() {
 }
 
 /* ---------- Flugplatz-Suche (Name oder ICAO) mit Vorschlagsliste ---------- */
-let _apSel = -1, _apItems = [];
+let _apSel = -1, _apItems = [], _wpLaden = false;
 function searchAirports(q) {
   q = (q || '').trim().toUpperCase();
   if (q.length < 2) return [];
@@ -2933,7 +3000,36 @@ function searchAirports(q) {
     if (score >= 0) res.push({ a, score });
   }
   res.sort((x, y) => x.score - y.score || (typeRank[x.a.type] - typeRank[y.a.type]) || (x.a.name || '').localeCompare(y.a.name || ''));
-  return res.slice(0, 8).map((r) => r.a);
+  // Rangfolge weiter unten, gemeinsam mit den Wegpunkten
+  // Dazu Navaids, IFR-Wegpunkte und Meldepunkte. Bis zum 28.12.2026 fand das Suchfeld nur
+  // Flugplaetze, deshalb liessen sich KPT, TUVEX oder die Meldepunkte gar nicht eingeben.
+  const wp = [];
+  const nimm = (code, name, art) => {
+    if (!code) return;
+    const c = String(code).toUpperCase();
+    const pass = c === q ? 0 : c.startsWith(q) ? 1 : String(name || '').toUpperCase().includes(q) ? 3 : -1;
+    if (pass >= 0) wp.push({ score: pass, a: { code: c, name: name || '', type: 'wp', art } });
+  };
+  for (const n of state.navAll || []) nimm(n.ident, n.name, (n.type || 'Navaid'));
+  for (const w of ifrWp || []) nimm(ifrId(w), '', 'IFR-Wegpunkt');
+  for (const m of meldePkte || []) {
+    const k = meldeKurz(m);
+    const wo = String(m.ap || '').toUpperCase();
+    nimm(k || m.n, `${m.n}${wo ? ' · ' + wo : ''}`, m.p ? 'Pflichtmeldepunkt' : 'Meldepunkt');
+  }
+  // Eine genaue Uebereinstimmung gehoert nach oben, egal welcher Art sie ist. Sonst verschwindet
+  // JAS hinter sechs japanischen Flugplaetzen, deren Kennung ebenfalls mit JA beginnt.
+  const alle = res.concat(wp);
+  alle.sort((x, y) => x.score - y.score
+    || (((typeRank[x.a.type] ?? 4)) - ((typeRank[y.a.type] ?? 4)))
+    || String(x.a.code || '').localeCompare(String(y.a.code || '')));
+  const treffer = [], gesehen = new Set();
+  for (const r of alle) {
+    if (treffer.length >= 10) break;
+    if (gesehen.has(r.a.code)) continue;
+    gesehen.add(r.a.code); treffer.push(r.a);
+  }
+  return treffer;
 }
 function hideApSuggest() {
   const box = document.getElementById('apSuggest');
@@ -2951,6 +3047,13 @@ function updateApSuggest() {
   if (!box) return;
   const raw = el.wpIn.value.trim();
   if (COORD_RE.test(raw)) { hideApSuggest(); return; }   // Koordinaten sind keine Suche
+  // IFR-Wegpunkte und Meldepunkte liegen erst nach dem ersten Laden vor; beim ersten Tippen
+  // anstossen und die Liste danach noch einmal aufbauen.
+  if (raw.length >= 2 && (!ifrWp || !meldePkte) && !_wpLaden) {
+    _wpLaden = true;
+    Promise.all([ladeIfrWp().catch(() => null), ladeMeldePkte().catch(() => null)])
+      .then(() => { _wpLaden = false; if (el.wpIn && el.wpIn.value.trim().length >= 2) updateApSuggest(); });
+  }
   _apItems = searchAirports(raw);
   if (!_apItems.length) { hideApSuggest(); return; }
   _apSel = -1;
@@ -2960,7 +3063,7 @@ function updateApSuggest() {
     const b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('role', 'option');
-    b.innerHTML = `<b>${escHtml(a.code)}</b> ${escHtml(a.name || '')} <small>${escHtml(typeDe[a.type] || '')}</small>`;
+    b.innerHTML = `<b>${escHtml(a.code)}</b> ${escHtml(a.name || '')} <small>${escHtml(a.art || typeDe[a.type] || '')}</small>`;
     b.addEventListener('mousedown', (e) => { e.preventDefault(); pickAirport(a); });
     box.appendChild(b);
   });
@@ -4141,7 +4244,8 @@ function drawMeldePkte() {
     // Pflichtmeldepunkt gefüllt, freiwilliger offen — so steht es auch in der Karte
     L.marker([p.lat, p.lon], {
       icon: rppIcon(p.p), interactive: false, keyboard: false, zIndexOffset: 50,
-    }).bindTooltip(escHtml(p.n), {
+      // Am Schild die gesprochene Kurzform (JAS), beim Antippen der volle Name mit Platz.
+    }).bindTooltip(escHtml(meldeKurz(p) || p.n), {
       permanent: true, direction: 'right', className: `rpp-label${p.p ? '' : ' frei'}`, offset: [8, 0],
     }).addTo(state.rppLayer);
     L.circleMarker([p.lat, p.lon], {
@@ -6790,6 +6894,12 @@ function addCloudLines3d(T, sd, parent) {
 }
 
 // Lufträume als Wände von Unter- bis Oberkante, Ränder als Linien; höchstens 200 nahe der Route
+// Darstellung der Lufträume in der 3D-Sicht. Die Wand bleibt durchsichtig, damit man das
+// Gelände dahinter sieht; die Kanten sind kräftig, damit die Ober- und Untergrenze auffällt.
+const AS_WAND_DECK = 0.13;    // Deckkraft der Luftraumwand
+const AS_KANTE_DECK = 0.85;   // Deckkraft der Kantenbaender
+const AS_KANTE_KM = 0.09;     // Hoehe der Kantenbaender in km (rund 90 m)
+
 function addAirspaces3d(T, parent) {
   const v = view3d;
   const [minLat, maxLat, minLon, maxLon] = routeBox();
@@ -6823,16 +6933,32 @@ function addAirspaces3d(T, parent) {
     const geo = new T.BufferGeometry();
     geo.setAttribute('position', new T.BufferAttribute(pos, 3));
     geo.setIndex(idx);
-    parent.add(new T.Mesh(geo, new T.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.22, side: T.DoubleSide, depthWrite: false })));
+    parent.add(new T.Mesh(geo, new T.MeshBasicMaterial({ color: col, transparent: true, opacity: AS_WAND_DECK, side: T.DoubleSide, depthWrite: false })));
+    // Ober- und Unterkante als schmales senkrechtes Band statt als Linie. WebGL zeichnet Linien
+    // immer nur einen Bildpunkt breit - eine Strichstaerke laesst sich dort nicht einstellen, und
+    // genau deshalb waren die Kanten bisher kaum zu sehen. Ein Band ist echte Flaeche und damit
+    // aus jeder Richtung so dick, wie es sein soll.
     for (const hf of [ceilKm, floorKm]) {
-      const arr = new Float32Array(ring.length * 3);
-      ring.forEach((p, i) => {
-        const xz = toXY(p[1], p[0]);
-        arr[i * 3] = xz.x; arr[i * 3 + 1] = hf(p) * V3_VEX; arr[i * 3 + 2] = xz.z;
-      });
-      const lg = new T.BufferGeometry();
-      lg.setAttribute('position', new T.BufferAttribute(arr, 3));
-      parent.add(new T.Line(lg, new T.LineBasicMaterial({ color: col, transparent: true, opacity: 0.9 })));
+      const kpos = new Float32Array(E * 12);
+      const kidx = [];
+      for (let i = 0; i < E; i++) {
+        const P = ring[i], Q = ring[i + 1];
+        const hP = hf(P) * V3_VEX, hQ = hf(Q) * V3_VEX;
+        const eck = [[P, hP], [P, hP + AS_KANTE_KM], [Q, hQ], [Q, hQ + AS_KANTE_KM]];
+        eck.forEach(([p, h], j) => {
+          const xz = toXY(p[1], p[0]);
+          const k = (i * 4 + j) * 3;
+          kpos[k] = xz.x; kpos[k + 1] = h; kpos[k + 2] = xz.z;
+        });
+        const o = i * 4;
+        kidx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
+      }
+      const kg = new T.BufferGeometry();
+      kg.setAttribute('position', new T.BufferAttribute(kpos, 3));
+      kg.setIndex(kidx);
+      parent.add(new T.Mesh(kg, new T.MeshBasicMaterial({
+        color: col, transparent: true, opacity: AS_KANTE_DECK, side: T.DoubleSide, depthWrite: false,
+      })));
     }
     // Name des Luftraums über seiner Mitte, auf halber Höhe zwischen Unter- und Oberkante
     if (v.asLabels.length < 30) {
@@ -7253,7 +7379,7 @@ function addMelde3d(T, parent) {
     sym.className = 'rppsym';
     sym.textContent = p.p ? '\u25b2' : '\u25b3';
     el.appendChild(sym);
-    el.appendChild(document.createTextNode(` ${p.n}`));
+    el.appendChild(document.createTextNode(` ${meldeKurz(p) || p.n}`));
     v.labelBox.appendChild(el);
     neue.push({ el, x: q.x, z: q.z, g: gKm + 0.2, rp: true });
   }
@@ -8703,8 +8829,8 @@ function drawAirports() {
 function latLonOfToken(tok) {
   const p = parseToken(tok);
   if (p.kind === 'pt') return { lat: p.lat, lon: p.lon };
-  const a = state.airports.get(p.code);
-  return a ? { lat: a.lat, lon: a.lon } : null;
+  const w = findeWegpunkt(p.code);
+  return w ? { lat: w.lat, lon: w.lon } : null;
 }
 // Neuen Punkt in die Route aufnehmen: der erste ist der Start, der zweite das Ziel, alle weiteren kommen
 // dazwischen, an die Stelle mit dem kleinsten Umweg. Das Ziel ist der Landeplatz und bleibt am Ende.
@@ -9307,10 +9433,15 @@ function drawGpsOnMap() {
     L.circle(p, { radius: state.pos.acc, color: '#ffeb3b', weight: 1, fillOpacity: 0.07, interactive: false }).addTo(state.gpsLayer);
   }
   const hasHead = Number.isFinite(state.pos.heading);
+  // Draufsicht eines Flugzeugs, Nase nach oben; gedreht auf den Kurs ueber Grund.
+  const FLUGZEUG = '<svg viewBox="0 0 24 24" aria-hidden="true">'
+    + '<path d="M12 1.6 13.5 7.1 22.2 12.5 22.2 14.7 13.5 12.5 13.5 18.3 16.5 20.5 16.5 22.2 '
+    + '12 21 7.5 22.2 7.5 20.5 10.5 18.3 10.5 12.5 1.8 14.7 1.8 12.5 10.5 7.1 Z" '
+    + 'fill="#ffeb3b" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>';
   const icon = L.divIcon({
     className: '',
-    html: `<div class="me-dot${hasHead ? ' h' : ''}" style="transform:rotate(${hasHead ? state.pos.heading : 0}deg)"></div>`,
-    iconSize: [18, 18], iconAnchor: [9, 9],
+    html: `<div class="me-plane${hasHead ? '' : ' ohne'}" style="transform:rotate(${hasHead ? state.pos.heading : 0}deg)">${FLUGZEUG}</div>`,
+    iconSize: [30, 30], iconAnchor: [15, 15],
   });
   L.marker(p, { icon, interactive: false, keyboard: false }).addTo(state.gpsLayer);
   /* Kurs, Geschwindigkeit und Höhe direkt am Symbol, damit sie ohne Umschalten ablesbar sind.
