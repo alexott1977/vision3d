@@ -154,6 +154,8 @@
     .v3hud svg { display: block; }
     .flytog { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); white-space: nowrap; }
     .v3labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+    .v3lab.bahn { background: rgba(20,22,26,.78); color: #e8eef6; border: 1px solid rgba(255,255,255,.32);
+      font-size: 10px; letter-spacing: .2px; }
     .v3lab { position: absolute; left: 0; top: 0; white-space: nowrap; font: 600 11px/1 system-ui, sans-serif; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; }
     .v3lab.city { font-size: 12px; color: #000; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 1px #fff; }
     .v3lab.ap { color: #ffe082; font-weight: 700; }
@@ -2437,6 +2439,7 @@ function showTokens(tokens) {
   state.route = null;
   try { localStorage.removeItem('querschnitt.routeInfo'); } catch (e) {}
   state.flyS = null;   // sonst liegt der Positionspunkt der alten Route über dem nächsten Startplatz
+  if (state.bahnen) state.bahnen.clear();   // Baehne gehoeren zur Strecke, nicht zum Geraet
   if (state.posMarker) { state.posMarker.remove(); state.posMarker = null; }
   if (!tokens.length) state.gaforSegment = [];
   if (state.routeLayer) state.routeLayer.clearLayers();
@@ -7623,6 +7626,186 @@ function addAnfluege3d(T, parent) {
   }
 }
 
+/* ---------- Start- und Landebahnen in der 3D-Sicht ----------
+   Gezeichnet wird, was wirklich belegt ist. openAIP ist die erste Quelle, weil der Schluessel
+   ohnehin in der App liegt und dort Laenge, Breite, Belag und rechtweisender Kurs stehen.
+   Fehlt der Kurs, bleibt die Kennung: "16/34" heisst 160 Grad missweisend. In Mitteleuropa
+   liegt die Missweisung bei rund 3 Grad, dazu kommt die Rundung der Kennung auf 10 Grad -
+   so eine Bahn wird darum sichtbar als "ungefaehr" gekennzeichnet und nicht als Tatsache
+   ausgegeben. Erfunden wird nichts: Ohne Laenge und ohne Richtung wird gar nicht gezeichnet. */
+const BAHN_NAH_KM = 12;        // nur Baehne in Streckennaehe zeichnen
+const BAHN_MIN_M = 100, BAHN_MAX_M = 6000;   // Plausibilitaet: alles ausserhalb ist keine Bahn
+
+// openAIP gibt Masse als { value, unit } mit Zahlencode (0 = Meter, 1 = Fuss). Die Codes sind
+// oeffentlich nicht dokumentiert, darum zaehlt zuerst der Code und danach die Plausibilitaet -
+// nicht umgekehrt. Der Grund: 1706 liegt im plausiblen Meterbereich, Schaenis hat aber 1706
+// FUSS, also 520 m. Eine Pruefung allein wuerde daraus eine dreimal zu lange Bahn machen.
+// Passt das Ergebnis nicht in 100 bis 6000 m, wird die andere Deutung versucht; passt die auch
+// nicht, wird gar nicht gezeichnet.
+function bahnMeter(o) {
+  if (o == null) return NaN;
+  const v = Number(typeof o === 'object' ? o.value : o);
+  if (!Number.isFinite(v) || v <= 0) return NaN;
+  const einheit = (typeof o === 'object' && o.unit != null) ? Number(o.unit) : null;
+  const erst = einheit === 1 ? v / FT_PER_M : v;             // 1 = Fuss, sonst Meter
+  if (erst >= BAHN_MIN_M && erst <= BAHN_MAX_M) return erst;
+  const andere = einheit === 1 ? v : v / FT_PER_M;
+  if (andere >= BAHN_MIN_M && andere <= BAHN_MAX_M) return andere;
+  return NaN;
+}
+
+// Rechtweisender Kurs einer Bahn: erst das Feld, sonst die Kennung.
+function bahnKurs(r) {
+  for (const k of ['trueHeading', 'heading', 'trueBearing']) {
+    const v = Number(typeof r[k] === 'object' && r[k] ? r[k].value : r[k]);
+    if (Number.isFinite(v) && v >= 0 && v <= 360) return { grad: v, genau: true };
+  }
+  const m = String(r.designator || r.ident || '').match(/^(\d{1,2})/);
+  if (m) {
+    const z = +m[1];
+    if (z >= 1 && z <= 36) return { grad: z * 10, genau: false };
+  }
+  return null;
+}
+
+function bahnBelag(r) {
+  const s0 = r.surface;
+  const t = String((s0 && (s0.composition || s0.mainComposite || s0.mainComposit)) ?? s0 ?? '').toLowerCase();
+  if (/asp|con|bitum|paved|beton|hart/.test(t) || t === '0' || t === '1') return 'hart';
+  if (/gras|grass|turf|soil|erde|sand|gravel|kies/.test(t)) return 'gras';
+  return 'unbekannt';
+}
+
+// Baehne eines Platzes aus einer openAIP-Antwort
+function bahnenAusOa(it) {
+  const g = it && it.geometry;
+  if (!g || g.type !== 'Point') return null;
+  const [lon, lat] = g.coordinates;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const elevM = bahnHoeheM(it.elevation);
+  const out = [];
+  for (const r of (it.runways || [])) {
+    const dim = r.dimension || r.dimensions || r;
+    const laenge = bahnMeter(dim.length), breite = bahnMeter(dim.width);
+    const k = bahnKurs(r);
+    if (!Number.isFinite(laenge) || !k) continue;          // ohne Laenge oder Richtung: nicht zeichnen
+    out.push({ lat, lon, elevM, laenge, breite: Number.isFinite(breite) ? breite : 30,
+               kurs: k.grad, genau: k.genau, kennung: String(r.designator || r.ident || ''),
+               belag: bahnBelag(r) });
+  }
+  return { code: String(it.icaoCode || it.icao || '').toUpperCase(), name: it.name || '', baehne: out };
+}
+
+// Platzhoehe in Meter; auch hier wird das Ergebnis geprueft statt dem Einheitencode vertraut.
+function bahnHoeheM(e) {
+  if (e == null) return NaN;
+  const v = Number(typeof e === 'object' ? e.value : e);
+  if (!Number.isFinite(v)) return NaN;
+  const einheit = (typeof e === 'object' && e.unit != null) ? Number(e.unit) : null;
+  const erst = einheit === 1 ? v / FT_PER_M : v;
+  if (erst >= -500 && erst <= 5000) return erst;
+  const andere = einheit === 1 ? v : v / FT_PER_M;
+  return (andere >= -500 && andere <= 5000) ? andere : NaN;
+}
+
+// Baehne fuer Start, Ziel und die Plaetze entlang der Strecke holen - einmal je Platz.
+async function holeBahnen() {
+  const key = localStorage.getItem('querschnitt.oaKey');
+  if (!key || !state.route || !navigator.onLine) return;
+  state.bahnen = state.bahnen || new Map();
+  const codes = new Set();
+  for (const c of (state.route.codes || [])) if (/^[A-Z]{4}$/.test(c)) codes.add(c);
+  // Dazu Plaetze, die nahe genug an der Strecke liegen - gedeckelt, damit aus einer langen
+  // Strecke keine Flut von Abfragen wird.
+  const sm = state.route.samples || [];
+  let dazu = 0;
+  for (const [c, a] of (state.airports || new Map())) {
+    if (dazu >= 8) break;
+    if (codes.has(c) || !/^[A-Z]{4}$/.test(c)) continue;
+    for (let i = 0; i < sm.length; i += 5) {
+      const dLat = (sm[i].lat - a.lat) * 111.2, dLon = (sm[i].lon - a.lon) * 111.2 * Math.cos((a.lat * Math.PI) / 180);
+      if (Math.hypot(dLat, dLon) <= BAHN_NAH_KM) { codes.add(c); dazu++; break; }
+    }
+  }
+  const offen = [...codes].filter((c) => !state.bahnen.has(c));
+  if (!offen.length) return;
+  await Promise.all(offen.map(async (c) => {
+    try {
+      const r = await fetch(`https://api.core.openaip.net/api/airports?search=${encodeURIComponent(c)}&limit=5&apiKey=${encodeURIComponent(key)}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      const treffer = (d.items || []).map(bahnenAusOa).filter(Boolean).find((x) => x.code === c);
+      state.bahnen.set(c, treffer ? treffer.baehne : []);
+    } catch (e) {
+      state.bahnen.set(c, []);        // einmal gescheitert, nicht bei jedem Zeichnen erneut fragen
+      console.warn('Baehne nicht geladen', c, e.message);
+    }
+  }));
+  if (show3d()) { view3d.ovKey = ''; schedule3d(); }
+}
+
+function addBahnen3d(T, parent) {
+  const v = view3d;
+  const sm = (state.route && state.route.samples) || [];
+  if (!sm.length || !state.bahnen) return;
+  for (const [code, baehne] of state.bahnen) {
+    for (const b of baehne) {
+      const mitte = toXY(b.lat, b.lon);
+      let nah = false;
+      for (const q of sm) {
+        const p = toXY(q.lat, q.lon);
+        if (Math.hypot(p.x - mitte.x, p.z - mitte.z) <= BAHN_NAH_KM) { nah = true; break; }
+      }
+      if (!nah) continue;
+      // Hoehe: Platzhoehe, sonst das Gelaende darunter. Ein Stueck darueber, damit die Bahn
+      // nicht im Gelaendegitter verschwindet (z-fighting).
+      const grund = Number.isFinite(b.elevM) ? b.elevM : terrainAt(b.lat, b.lon);
+      if (!Number.isFinite(grund)) continue;
+      const y = (grund / 1000) * V3_VEX + 0.004;
+      // x = Ost, z = -Nord: ein rechtweisender Kurs H zeigt nach (sin H, -cos H).
+      const h = (b.kurs * Math.PI) / 180;
+      const ex = Math.sin(h), ez = -Math.cos(h);          // laengs
+      const qx = Math.cos(h), qz = Math.sin(h);           // quer
+      const hl = b.laenge / 2000, hb = Math.max(b.breite, 18) / 2000;   // in km
+      const ecke = (a, c) => new T.Vector3(mitte.x + ex * hl * a + qx * hb * c, y, mitte.z + ez * hl * a + qz * hb * c);
+      const geo = new T.BufferGeometry().setFromPoints([ecke(-1, -1), ecke(1, -1), ecke(1, 1), ecke(-1, -1), ecke(1, 1), ecke(-1, 1)]);
+      geo.computeVertexNormals();
+      const farbe = b.belag === 'gras' ? 0x5d7a4a : 0x3b3f45;
+      const mat = new T.MeshBasicMaterial({ color: farbe, transparent: true, opacity: b.genau ? 0.95 : 0.6,
+                                            side: T.DoubleSide, depthWrite: false });
+      const mesh = new T.Mesh(geo, mat);
+      mesh.renderOrder = 2;
+      parent.add(mesh);
+      // Mittellinie, gestrichelt - nur bei Hartbahnen, so wie in Wirklichkeit
+      if (b.belag === 'hart') {
+        const n = Math.max(3, Math.min(30, Math.round(b.laenge / 120)));
+        const pts = [];
+        for (let i = 0; i < n; i++) {
+          const f0 = -1 + (2 * i + 0.35) / n, f1 = -1 + (2 * i + 1.65) / n;
+          pts.push(new T.Vector3(mitte.x + ex * hl * f0, y + 0.0008, mitte.z + ez * hl * f0));
+          pts.push(new T.Vector3(mitte.x + ex * hl * f1, y + 0.0008, mitte.z + ez * hl * f1));
+        }
+        const lg = new T.BufferGeometry().setFromPoints(pts);
+        parent.add(new T.LineSegments(lg, new T.LineBasicMaterial({ color: 0xe8e8e8, transparent: true, opacity: 0.85 })));
+      }
+      // Schwellen als helle Querbalken an beiden Enden
+      for (const a of [-1, 1]) {
+        const f = a * (1 - 0.04);
+        const sg = new T.BufferGeometry().setFromPoints([
+          new T.Vector3(mitte.x + ex * hl * f + qx * hb * 0.9, y + 0.0008, mitte.z + ez * hl * f + qz * hb * 0.9),
+          new T.Vector3(mitte.x + ex * hl * f - qx * hb * 0.9, y + 0.0008, mitte.z + ez * hl * f - qz * hb * 0.9)]);
+        parent.add(new T.Line(sg, new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })));
+      }
+      // Beschriftung an der Bahnmitte
+      const el = document.createElement('div');
+      el.className = 'v3lab bahn';
+      el.textContent = `${code} ${b.kennung}${b.genau ? '' : ' (ungef\u00e4hr)'} \u00b7 ${Math.round(b.laenge)} m`;
+      v.labelBox.appendChild(el);
+      v.labels.push({ el, x: mitte.x, z: mitte.z, g: grund / 1000 + 0.02, bahn: true });
+    }
+  }
+}
+
 function rebuildOverlays(T) {
   const v = view3d;
   disposeGroup(v.overlayGroup);
@@ -7634,8 +7817,8 @@ function rebuildOverlays(T) {
   v.asLabels = [];
   const sd = wxHier() ? stepData(state.stepIdx) : null;   // außerhalb des Modellgebiets gibt es kein Wetter
   // Wolken-Beschriftungen neu setzen (stehen vorn in der Liste: haben Vorrang vor Ortsnamen)
-  for (const L of v.labels.filter((x) => x.cloud || x.apr || x.wp)) L.el.remove();
-  v.labels = v.labels.filter((x) => !x.cloud && !x.apr && !x.wp);
+  for (const L of v.labels.filter((x) => x.cloud || x.apr || x.wp || x.bahn)) L.el.remove();
+  v.labels = v.labels.filter((x) => !x.cloud && !x.apr && !x.wp && !x.bahn);
   // Wettererscheinungen: am Wetter-Schalter; Wolken: eigener Schalter in der 3D-Ansicht
   if (sd && state.wxOn !== false && sd.wx) addWeather3d(T, sd, v.overlayGroup);
   if (sd && state.wxOn !== false) addPrecip3d(T, sd, v.overlayGroup);
@@ -7645,6 +7828,7 @@ function rebuildOverlays(T) {
   addIfrWp3d(T, v.overlayGroup);      // IFR-Wegpunkte entlang der Strecke
   addMelde3d(T, v.overlayGroup);      // VFR-Meldepunkte entlang der Strecke
   addPlatzrunde3d(T, v.overlayGroup); // Platzrunden in der Nähe der Strecke
+  addBahnen3d(T, v.overlayGroup);     // Start- und Landebahnen der Plätze an der Strecke
   v.ovKey = overlayKey();
 }
 
@@ -11120,7 +11304,7 @@ function loadExtras() {
   setWxScope(netScope());
   n.tex = netScope();   // gilt auch für die 3D-Landkarte, die erst beim Öffnen der 3D-Sicht lädt
   showWx();
-  const jobs = [loadLiveClouds(true), loadNavaids(true), loadWarnings()];
+  const jobs = [loadLiveClouds(true), loadNavaids(true), loadWarnings(), holeBahnen()];
   if (NT.on && ntRead(NT_TOK)) jobs.push(ntLoad());
   // Mit offener 3D-Sicht direkt aufbauen, sonst wenigstens die Kacheln holen - dann steht die
   // Karte beim ersten Oeffnen der 3D-Sicht sofort statt erst nach dem Nachladen.
