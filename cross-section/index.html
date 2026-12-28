@@ -160,7 +160,6 @@
     .v3lab.city { font-size: 12px; color: #000; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff, 0 0 1px #fff; }
     .v3lab.ap { color: #ffe082; font-weight: 700; }
     .v3lab.mk { color: #00e5ff; font-weight: 700; font-size: 12px; }
-    .v3lab.cl { color: #bfeaff; font-weight: 700; font-size: 11px; }
     .v3lab.as { color: #cfe8ff; font-weight: 600; }
     .v3lab.apr { color: #ff7ad0; font-weight: 700; font-size: 11px; }
     .v3lab.wp { color: #9fd2ff; font-weight: 600; font-size: 10px; }
@@ -3091,7 +3090,15 @@ function updateApSuggest() {
       .then(() => { _wpLaden = false; if (el.wpIn && el.wpIn.value.trim().length >= 2) updateApSuggest(); });
   }
   _apItems = searchAirports(raw);
-  if (!_apItems.length) { hideApSuggest(); return; }
+  // Das Datenpaket deckt nur 43-49 Grad N und 4-18 Grad O ab. EDDH liegt bei 53,6 Grad N
+  // und fehlt darum - waehrend seine Meldepunkte aus einer anderen Quelle sehr wohl
+  // erscheinen. Dann steht in der Liste "NOVEMBER2 - EDDH", aber der Flugplatz selbst
+  // fehlt, und das sieht wie ein Fehler aus. Also: Sieht die Eingabe nach einer Kennung
+  // aus und ist kein Flugplatz mit genau dieser Kennung dabei, das Nachladen anbieten.
+  const gross = raw.toUpperCase();
+  const platzDa = _apItems.some((a) => a.code === gross && AIRPORT_TYPES.has(a.type));
+  const anbieten = /^[A-Z]{4}$/.test(gross) && !platzDa && !weltPlaetze && navigator.onLine;
+  if (!_apItems.length && !anbieten) { hideApSuggest(); return; }
   _apSel = -1;
   box.innerHTML = '';
   const typeDe = { large_airport: 'Verkehrsflughafen', medium_airport: 'Flughafen', small_airport: 'Flugplatz' };
@@ -3103,9 +3110,29 @@ function updateApSuggest() {
     b.addEventListener('mousedown', (e) => { e.preventDefault(); pickAirport(a); });
     box.appendChild(b);
   });
+  if (anbieten) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'option');
+    b.innerHTML = `<b>${escHtml(gross)}</b> ist nicht im Datenpaket `
+      + `<small>weltweite Flugplatzliste laden, rund 13 MB</small>`;
+    b.addEventListener('mousedown', (e) => { e.preventDefault(); weltAusSuche(gross); });
+    box.appendChild(b);
+  }
   box.hidden = false;
   el.wpIn.setAttribute('aria-expanded', 'true');
 }
+// Weltweite Liste aus der Suche heraus holen und danach noch einmal nachsehen
+async function weltAusSuche(code) {
+  hideApSuggest();
+  try {
+    const n = await ladeWeltplaetze();
+    setStatus(`${n} weitere Flugplätze stehen bereit.`);
+    if (el.wpIn && el.wpIn.value.trim()) updateApSuggest();
+    else if (state.airports.has(code)) addAirport(code);
+  } catch (e) { setStatus(e.message, true); }
+}
+
 function moveApSel(d) {
   if (!_apItems.length) return;
   const box = document.getElementById('apSuggest');
@@ -6986,50 +7013,6 @@ function addClouds3d(T, sd, parent) {
   if (mesh) parent.add(mesh);
 }
 
-// Wolkenunter- und -obergrenze als Linien (wie im Querschnitt): Untergrenze hellblau gestrichelt
-// im Querschnitt, hier als Schlauch; Obergrenze weiß. Beschriftung mit Flugfläche am Kartenklick-Punkt (sonst Streckenmitte).
-function addCloudLines3d(T, sd, parent) {
-  const v = view3d;
-  const { base, top } = cloudBT(sd);
-  const N = sd.N;
-  const addLine = (arr, off, color) => {
-    let j = 0;
-    while (j < N) {
-      if (!Number.isFinite(arr[j]) || !v.xz[j]) { j++; continue; }
-      let e = j;
-      while (e + 1 < N && Number.isFinite(arr[e + 1]) && v.xz[e + 1]) e++;
-      if (e > j) {
-        const pts = [];
-        for (let q = j; q <= e; q++) pts.push(new T.Vector3(v.xz[q].x, ((arr[q] + off) / 1000) * V3_VEX, v.xz[q].z));
-        const tube = new T.TubeGeometry(new T.CatmullRomCurve3(pts), Math.max(4, (e - j) * 2), 0.025, 6, false);
-        parent.add(new T.Mesh(tube, new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, fog: false })));
-      }
-      j = e + 1;
-    }
-  };
-  addLine(base, 0, 0x7fd8ff);
-  addLine(top, ALT_STEP_M, 0xffffff);
-  // Beschriftung: 12 km hinter der Kartenposition (sonst ab Streckenmitte), damit sie nicht vom Positionsnamen verdeckt wird
-  const sm = state.route.samples;
-  const sTarget = Math.min(state.route.length, (state.mark ? state.mark.s : state.route.length / 2) + 12);
-  let j = -1, bd = Infinity;
-  for (let q = 0; q < N && q < sm.length; q++) {
-    if (!Number.isFinite(base[q]) || !v.xz[q]) continue;
-    const d = Math.abs(sm[q].s - sTarget);
-    if (d < bd) { bd = d; j = q; }
-  }
-  if (j < 0) return;
-  const addCloudLabel = (text, m) => { // m: Höhe (m MSL) für die Position der Beschriftung
-    const el = document.createElement('div');
-    el.className = 'v3lab cl';
-    el.textContent = text;
-    v.labelBox.appendChild(el);
-    v.labels.unshift({ el, x: v.xz[j].x, z: v.xz[j].z, g: m / 1000 * V3_VEX, cloud: true });
-  };
-  // Eine Zeile, damit sich Untergrenze und Obergrenze am gleichen Punkt nicht überdecken
-  addCloudLabel(`Wolke ${flLabel(base[j] * FT_PER_M)}–${flLabel((top[j] + ALT_STEP_M) * FT_PER_M)}`, base[j]);
-}
-
 // Lufträume als Wände von Unter- bis Oberkante, Ränder als Linien; höchstens 200 nahe der Route
 // Darstellung der Lufträume in der 3D-Sicht. Die Wand bleibt durchsichtig, damit man das
 // Gelände dahinter sieht; die Kanten sind kräftig, damit die Ober- und Untergrenze auffällt.
@@ -7811,12 +7794,12 @@ function rebuildOverlays(T) {
   v.asLabels = [];
   const sd = wxHier() ? stepData(state.stepIdx) : null;   // außerhalb des Modellgebiets gibt es kein Wetter
   // Wolken-Beschriftungen neu setzen (stehen vorn in der Liste: haben Vorrang vor Ortsnamen)
-  for (const L of v.labels.filter((x) => x.cloud || x.apr || x.wp || x.bahn)) L.el.remove();
-  v.labels = v.labels.filter((x) => !x.cloud && !x.apr && !x.wp && !x.bahn);
+  for (const L of v.labels.filter((x) => x.apr || x.wp || x.bahn)) L.el.remove();
+  v.labels = v.labels.filter((x) => !x.apr && !x.wp && !x.bahn);
   // Wettererscheinungen: am Wetter-Schalter; Wolken: eigener Schalter in der 3D-Ansicht
   if (sd && state.wxOn !== false && sd.wx) addWeather3d(T, sd, v.overlayGroup);
   if (sd && state.wxOn !== false) addPrecip3d(T, sd, v.overlayGroup);
-  if (sd && state.cloudOn !== false) { addClouds3d(T, sd, v.overlayGroup); addCloudLines3d(T, sd, v.overlayGroup); }
+  if (sd && state.cloudOn !== false) addClouds3d(T, sd, v.overlayGroup);
   if (state.asOn !== false && state.airspacesAll) addAirspaces3d(T, v.overlayGroup);
   addAnfluege3d(T, v.overlayGroup);   // Instrumentenanfluege Memmingen, nur in der Naehe
   addIfrWp3d(T, v.overlayGroup);      // IFR-Wegpunkte entlang der Strecke
