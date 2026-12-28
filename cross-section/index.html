@@ -1223,10 +1223,19 @@ const TERR = {
   // als 25-m-Felder, weil der schmale feine Streifen an seinem Rand sichtbar auf das grobe
   // Hoehenmodell sprang. Jetzt reicht der Streifen genauso weit wie bei hoch, nur die inneren
   // 8 km sind feiner aufgeloest - die Kacheln dafuer werden ohnehin alle geladen.
-  extra:  { z: 14, pool: 8, poolFein: 4, fein: 8000, low: 15, lowAussen: 25, step: 20, half: 15000,
-            feld: 'Felder von 20 m, innen 8 km aus Daten von 13 m' },
+  // Der feine Kern reicht jetzt ueber den ganzen Korridor statt nur 8 km weit. Das kostet
+  // keinen einzigen Download mehr: Es sind dieselben Kacheln der Stufe 14, nur werden sie
+  // ueberall mit poolFein zusammengefasst statt aussen mit pool. Auch das Raster bleibt gleich
+  // (step 20), es stehen nur bessere Werte darin - die Gipfel sitzen damit bis an den Rand
+  // auf 15 m genau statt draussen auf 25 m.
+  extra:  { z: 14, pool: 8, poolFein: 4, fein: 15000, low: 15, step: 20, half: 15000,
+            feld: 'Felder von 20 m aus Daten von 13 m' },
   hoch:   { z: 14, pool: 8, low: 25, step: 25, half: 15000, feld: 'Felder von 25 m' },
   mittel: { z: 12, pool: 2, low: 40, step: 25, half: 15000, feld: 'Felder von 25 m' },
+  // Weit statt genau: 40 km zu jeder Seite. Moeglich wird das durch die groebere Stufe 11 -
+  // eine Kachel deckt dort viermal die Flaeche einer Zwoelfer ab, darum kostet der fast
+  // dreimal so breite Streifen weniger Kacheln als 'mittel' und nicht mehr.
+  niedrig: { z: 11, pool: 2, low: 60, step: 50, half: 40000, feld: 'Felder von 50 m' },
 };
 const HIRES_TILE_PX = 512;
 // So viele Felder passen noch in den Arbeitsspeicher (Float32, also rund 64 MB). Bei 10 m und
@@ -1490,7 +1499,7 @@ async function buildHiresNow(ask) {
     }
     return [...set];
   };
-  const lists = { extra: kacheln('extra'), hoch: kacheln('hoch'), mittel: kacheln('mittel') };
+  const lists = { extra: kacheln('extra'), hoch: kacheln('hoch'), mittel: kacheln('mittel'), niedrig: kacheln('niedrig') };
   const stored = await kvKeys().catch(() => new Set());
   const open = {}, mb = {};
   for (const n in lists) { open[n] = lists[n].filter((k) => !stored.has(tileDbKey(TERR[n].z, k))); mb[n] = open[n].length * HIRES_TILE_MB; }
@@ -1501,10 +1510,13 @@ async function buildHiresNow(ask) {
   if (ask || !q) {
     const size = (n) => (!open[n].length ? 'schon gespeichert' : `rund ${fmtInt(mb[n] < 1 ? 1 : mb[n] < 100 ? Math.round(mb[n]) : Math.round(mb[n] / 10) * 10)} MB`);
     const net = navigator.connection || {}, first = pref || (net.type === 'cellular' || net.saveData ? 'mittel' : 'hoch');
-    q = await askChoice(`Genaueres Gelände für diese Strecke laden? Jetzt gilt: ${hiresValid() ? HIRES.q : 'grob'}. Geladenes bleibt auf dem Gerät.`, [
-      { value: 'extra', label: 'Extra fein', hint: `${size('extra')}. Felder von 20 m, 15 km links und rechts — die inneren 8 km aus feineren Daten`, primary: first === 'extra' },
+    q = await askChoice(`Genaueres Gelände für diese Strecke laden? Jetzt gilt: ${hiresValid() ? HIRES.q : 'grob'}. Geladenes bleibt auf dem Gerät.
+• Die ersten drei Stufen decken 15 km zu jeder Seite ab und unterscheiden sich darin, wie genau einzelne Gipfel getroffen werden.
+• „Niedrig“ tauscht das um: 40 km zu jeder Seite, dafür Gipfel nur auf 60 m genau – gut, um Ausweichwege und Gelände abseits der Strecke zu sehen.`, [
+      { value: 'extra', label: 'Extra fein', hint: `${size('extra')}. Felder von 20 m, 15 km links und rechts. Gipfel auf ${TERR.extra.low} m genau — überall, nicht nur im Kern`, primary: first === 'extra' },
       { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', für WLAN' : ''}. Felder von 25 m, 15 km links und rechts. Gipfel auf ${TERR.hoch.low} m genau`, primary: first === 'hoch' },
-      { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Felder von 25 m, 15 km. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' }], 'Nicht jetzt');
+      { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Felder von 25 m, 15 km. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' },
+      { value: 'niedrig', label: 'Niedrig, dafür weit', hint: `${size('niedrig')}. Felder von 50 m, ${TERR.niedrig.half / 1000} km links und rechts. Gipfel nur auf ${TERR.niedrig.low} m genau`, primary: first === 'niedrig' }], 'Nicht jetzt');
     if (!q) { if (!hiresValid()) setStatus('Genaueres Gelände nicht geladen. Es gilt das normale Höhenmodell.'); return; }
     localStorage.setItem('querschnitt.gelaende', q);
   }
@@ -5068,6 +5080,13 @@ function updateZoomInfo() {
 // lässt sich nicht ziehen, sonst schon. Finger brauchen mehr Spielraum als die Maus.
 const POS_GRIP_Y = 14;   // Mitte des Griffs unter der Oberkante des Diagramms (px)
 const posFree = () => !(view3d.flight && view3d.sv);
+// Die gelbe Senkrechte gehoert in den Flug - oder dorthin, wo man selbst hingetippt hat.
+// Beim blossen Oeffnen der Seite stand sie bisher am Startplatz, ohne dass jemand danach
+// gefragt hatte. view3d.posOverride setzt genau das Antippen und Ziehen - die Kennung gibt es
+// schon, sie wird beim Streckenwechsel mit zurueckgesetzt.
+function posLinieZeigen() {
+  return view3d.flight === true || state.sim.on === true || view3d.posOverride === true;
+}
 function drawPosLine(ctx, x, y0, y1) {
   ctx.save();
   ctx.beginPath();
@@ -8264,7 +8283,7 @@ function drawSection(opts = {}) {
     ctx.restore();
   }
   // 3D-Ansicht: gelbe senkrechte Linie = aktuelle Stelle der 3D-Ansicht auf dem Querschnitt
-  if (state.fly3dS != null && state.fly3dS >= view.a && state.fly3dS <= view.b && view3d.renderer && view3d.renderer.domElement.offsetParent !== null) {
+  if (posLinieZeigen() && state.fly3dS != null && state.fly3dS >= view.a && state.fly3dS <= view.b && view3d.renderer && view3d.renderer.domElement.offsetParent !== null) {
     const fx = xOf(state.fly3dS);
     ctx.save();
     ctx.strokeStyle = '#ffeb3b';
@@ -8301,7 +8320,7 @@ function drawSection(opts = {}) {
   state.flyX = null;
   state.flyS = clamp(state.flyS == null ? view3d.s || 0 : state.flyS, 0, state.route.length);
   const flyX = xOf(state.flyS);
-  if (flyX >= padL - 1 && flyX <= padL + W + 1) { state.flyX = flyX; drawPosLine(ctx, flyX, padT, padT + H); }
+  if (flyX >= padL - 1 && flyX <= padL + W + 1) { state.flyX = flyX; if (posLinieZeigen()) drawPosLine(ctx, flyX, padT, padT + H); }
   if (state.planY != null && state.planY > padT - 2) drawPlanGrip(ctx, state.planY, padL, cssH);
   updateInfo(sd, eta);
   if (!el.legend.hidden) renderLegend(sd);
