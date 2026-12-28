@@ -10154,7 +10154,7 @@ function onSimGps(d) {
 // Bild hinterher. Am 27.12.2026 gemessen: mit festen 90 ms erreichte eine Querneigung von 30 Grad
 // erst nach 200 ms ihre 90 Prozent, obwohl alle 50 bis 80 ms ein neues Paket kam.
 const ATT_TAU_MS = 90;
-const ATT_TAU_MIN = 25, ATT_TAU_MAX = 120;   // Grenzen der mitlaufenden Zeitkonstante
+const ATT_TAU_MIN = 25, ATT_TAU_MAX = 200;   // Grenzen der mitlaufenden Zeitkonstante
 // Nach dieser Zeit ohne neue Lage gilt sie als veraltet. Ein stehengebliebener
 // künstlicher Horizont ist gefährlicher als gar keiner: er sieht gleich aus,
 // zeigt aber die Lage von vorhin.
@@ -10461,7 +10461,16 @@ function flugLauf() {
               + 'Steht das Flugzeug, oder hat fs2ff die Verbindung zum Simulator verloren?', faehrt);
         }
       }
-      const tau = clamp((state.sim.attLuecke || ATT_TAU_MS) * 0.6, ATT_TAU_MIN, ATT_TAU_MAX);
+      // Die Zeitkonstante richtet sich nach dem Takt der Quelle, der Faktor aber bisher nicht.
+      // fs2ff liefert alle 20 bis 40 ms; da darf die Glaettung kurz sein, es kommt ja gleich der
+      // naechste Wert. FS2EFB schickt nur rund 9 Pakete je Sekunde (am 28.12.2026 gemessen: 45 je
+      // 5 s, also 111 ms Abstand). Mit dem festen Faktor 0,6 war die Bewegung nach 67 ms zu Ende,
+      // und das Bild stand die restlichen 44 ms still, bevor es zum naechsten Wert sprang - genau
+      // das sieht man als Ruckeln, auf dem iPad deutlicher als auf dem Handy. Bei grossem Abstand
+      // gleitet es deshalb jetzt ueber den ganzen Takt. Das kostet Nachlauf: Die Anzeige hinkt
+      // dann rund einen Takt hinterher, bleibt dafuer ruhig. Bei fs2ff aendert sich nichts.
+      const attLuecke = state.sim.attLuecke || ATT_TAU_MS;
+      const tau = clamp(attLuecke * (attLuecke > 60 ? 1.0 : 0.6), ATT_TAU_MIN, ATT_TAU_MAX);
       const f = 1 - Math.exp(-dt / tau);
       t.roll += (t.ziel.roll - t.roll) * f;
       t.pitch += (t.ziel.pitch - t.pitch) * f;
