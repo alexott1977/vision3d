@@ -319,6 +319,18 @@
     .me-plane svg { display: block; width: 30px; height: 30px; }
     .me-plane.ohne { opacity: .55; }
     .wp-label { background: rgba(7,13,28,.85); color: #fff; border: 1px solid #e040fb; border-radius: 6px; font-weight: 800; font-size: 12px; padding: 1px 5px; box-shadow: none; }
+    /* Grosse Anzeige waehrend das Gelaende gerechnet wird. Bisher stand dort nur eine
+       kleine Statuszeile, die man uebersah - und das Rechnen dauert spuerbar lange. */
+    .rechenov { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center;
+      background: rgba(6, 12, 22, .62); pointer-events: none; }
+    .rechenbox { pointer-events: auto; width: min(92vw, 420px); padding: 22px 24px;
+      border-radius: 14px; background: #10203a; border: 1px solid #5a74b4;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, .55); text-align: center; }
+    .rechenbox h3 { margin: 0 0 4px; font-size: 19px; color: #eaf3ff; }
+    .rechenbox .rsub { margin: 0 0 14px; font-size: 13px; color: #9fb6d4; line-height: 1.45; }
+    .rechenbox progress { width: 100%; height: 12px; }
+    .rechenbox .rpct { margin: 9px 0 0; font-size: 22px; font-weight: 700; color: #7fd4ff;
+      font-variant-numeric: tabular-nums; }
     .simhelp { width: min(94vw, 540px); max-height: 88vh; max-height: 88dvh; overflow: auto; }
     .simhelp ol { margin: 8px 0; padding-left: 22px; } .simhelp ul { margin: 4px 0; padding-left: 18px; } .simhelp li { margin: 5px 0; line-height: 1.4; }
     .simstate { font-weight: 700; padding: 8px 10px; border-radius: 8px; border: 1px solid currentColor; }
@@ -556,6 +568,14 @@
 </div>
 <div id="staleWarn" class="stalewarn" role="alert" hidden></div>
 <div id="loadBar" class="netbar" role="group" aria-label="Download" hidden><span id="loadText"></span><progress id="loadProg" max="100" value="0" aria-label="Fortschritt"></progress><button id="loadStop" type="button">Abbrechen</button></div>
+<div id="rechenOv" class="rechenov" hidden role="status" aria-live="polite">
+  <div class="rechenbox">
+    <h3 id="rechenTitel">Gelände wird berechnet</h3>
+    <p class="rsub" id="rechenSub">Die Höhen entlang der Strecke werden zusammengefasst. Das dauert einen Moment.</p>
+    <progress id="rechenProg" max="100"></progress>
+    <p class="rpct" id="rechenPct">…</p>
+  </div>
+</div>
 <div id="netProg" class="netprog" role="progressbar" aria-label="Daten werden geladen" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
 <div id="netTip" class="nettip" hidden></div>
 <div id="netBar" class="netbar" role="status" hidden><span id="netText"></span><button id="netYes" class="primary" type="button">Ja</button><button id="netNo" type="button">Nein</button></div>
@@ -1512,7 +1532,7 @@ let terrBusy = false;
 async function buildHires(ask = false) {
   if (!state.route || terrBusy) return;
   terrBusy = true;
-  try { await buildHiresNow(ask); } finally { terrBusy = false; showTerr(); }
+  try { await buildHiresNow(ask); } finally { terrBusy = false; rechenInfo(null); showTerr(); }
 }
 async function buildHiresNow(ask) {
   const total = state.route.length, route = state.route;
@@ -1576,6 +1596,7 @@ async function buildHiresNow(ask) {
   }
   if (route !== state.route) return;   // Strecke inzwischen geändert
   setStatus('Gelände wird berechnet …');
+  rechenInfo(`Die Höhen entlang der Strecke werden zusammengefasst (${q}). Das dauert einen Moment.`, 0);
   // 2. Höhen je Feld des Streifens
   const data = new Float32Array(nA * nX).fill(NaN), used = new Set(), empty = new Set();
   // Innerhalb von fein Metern um die Strecke die feine Zusammenfassung, aussen die grobe.
@@ -1596,6 +1617,10 @@ async function buildHiresNow(ask) {
       if (!rowTiles.has(ck)) { const v = await decodeHiresTile(q, key, pl); rowTiles.set(ck, v); (v ? used : empty).add(key); }
     }
     if (route !== state.route) return;
+    // Nicht jede Zeile melden - das Zeichnen kostet sonst mehr als das Rechnen.
+    if (i % 4 === 0 || i === nA - 1) rechenInfo(
+      `Die Höhen entlang der Strecke werden zusammengefasst (${q}). Das dauert einen Moment.`,
+      (100 * (i + 1)) / nA);
     for (let k = 0; k < nX; k++) {
       const { ck, t, pl } = pts[k];
       const v = rowTiles.get(ck);
@@ -1870,6 +1895,20 @@ function packFits(manifest, first) {
 
 // Leiste mit Fortschritt und „Abbrechen" für die großen Downloads; text null blendet sie aus
 let loadAbort = null;
+// Grosse, nicht zu uebersehende Anzeige fuers Rechnen. Anders als loadBar blockiert sie
+// nichts: Die Flaeche laesst Klicks durch, nur der Kasten selbst faengt sie ab.
+function rechenInfo(unter, pct) {
+  const ov = document.getElementById('rechenOv');
+  if (!ov) return;
+  if (unter == null) { ov.hidden = true; return; }
+  ov.hidden = false;
+  document.getElementById('rechenSub').textContent = unter;
+  const p = document.getElementById('rechenProg');
+  const a = document.getElementById('rechenPct');
+  if (pct == null) { p.removeAttribute('value'); a.textContent = '\u2026'; }
+  else { p.value = pct; a.textContent = `${Math.round(pct)} %`; }
+}
+
 function loadBar(text, pct) {
   document.getElementById('loadBar').hidden = text == null;
   if (text == null) return;
