@@ -10186,6 +10186,15 @@ const ATT_TAU_MIN = 25, ATT_TAU_MAX = 200;   // Grenzen der mitlaufenden Zeitkon
 const ATT_VOR_AB_MS = 60;     // erst ab diesem Meldeabstand vorausrechnen
 const ATT_VOR_DAEMPF = 0.7;   // nur 70 % der gemessenen Rate weiterdrehen
 const ATT_VOR_MAX_GRAD = 12;  // mehr als so viel Grad nie vorausrechnen
+// Wie viele mittlere Takte weit vorausgerechnet wird. Einer reicht nicht: Kommt ein Paket
+// ueber WLAN verspaetet - und das passiert staendig -, steht das Bild die zweite Haelfte der
+// Luecke still. Genau das blieb am 29.12.2026 als gelegentliches Hakeln uebrig. Gerechnet mit
+// 12 % verspaeteten Paketen faellt die Bewegung im schwaechsten Bild auf 28 % des Mittels;
+// mit zwei Takten sind es 67 %. Drei Takte braechten nur noch 75 % und griffen weiter ins
+// Ungewisse. Ueberschwingen kostet das nichts: Die Anzeige hinkt durch die Daempfung ohnehin
+// hinterher und holt den vorausgerechneten Wert nie ein - auch beim Abfangen aus 30 Grad/s
+// direkt nach einem Paket blieb der Ueberschuss bei 0,00 Grad.
+const ATT_VOR_TAKTE = 2;
 // Nach dieser Zeit ohne neue Lage gilt sie als veraltet. Ein stehengebliebener
 // künstlicher Horizont ist gefährlicher als gar keiner: er sieht gleich aus,
 // zeigt aber die Lage von vorhin.
@@ -10530,7 +10539,7 @@ function flugLauf() {
       let zRoll = t.ziel.roll, zPitch = t.ziel.pitch, zKurs = t.ziel.heading;
       const rate = state.sim.rate;
       if (rate && attLuecke > ATT_VOR_AB_MS && !t.alt) {
-        const vor = Math.min(seit, attLuecke) * ATT_VOR_DAEMPF;
+        const vor = Math.min(seit, attLuecke * ATT_VOR_TAKTE) * ATT_VOR_DAEMPF;
         const grenze = (w) => clamp(w, -ATT_VOR_MAX_GRAD, ATT_VOR_MAX_GRAD);
         zRoll = clamp(zRoll + grenze(rate.roll * vor), -179, 179);
         zPitch = clamp(zPitch + grenze(rate.pitch * vor), -85, 85);
