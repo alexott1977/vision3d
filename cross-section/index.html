@@ -10223,7 +10223,13 @@ const ATT_TAU_MIN = 25, ATT_TAU_MAX = 200;   // Grenzen der mitlaufenden Zeitkon
 // Vorausberechnung der Lage zwischen zwei Meldungen. Nur bei einer langsamen Quelle noetig;
 // die Daempfung haelt das Ueberschwingen klein, wenn die Steuerbewegung abrupt endet.
 const ATT_VOR_AB_MS = 60;     // erst ab diesem Meldeabstand vorausrechnen
-const ATT_VOR_DAEMPF = 0.7;   // nur 70 % der gemessenen Rate weiterdrehen
+const ATT_VOR_DAEMPF = 0.8;   // nur 80 % der gemessenen Rate weiterdrehen
+// Die Drehrate aus nur zwei Paketen zittert selbst, und zwar aus einem Grund, der nichts mit
+// dem Fliegen zu tun hat: FS2EFB sendet regelmaessig, das Netz liefert aber unterschiedlich
+// schnell aus. Der Wert im Paket gehoert zur Sendezeit, gemessen wird die Ankunft - bei
+// 0 bis 40 ms Verzoegerung schwankt die gerechnete Rate dadurch um Dutzende Prozent, obwohl
+// das Flugzeug gleichmaessig rollt. Ein gleitender Mittelwert nimmt das heraus.
+const ATT_VOR_RATE_GLATT = 0.3;   // Anteil des neuen Werts am Mittel
 const ATT_VOR_MAX_GRAD = 12;  // mehr als so viel Grad nie vorausrechnen
 // Wie viele mittlere Takte weit vorausgerechnet wird. Einer reicht nicht: Kommt ein Paket
 // ueber WLAN verspaetet - und das passiert staendig -, steht das Bild die zweite Haelfte der
@@ -10490,11 +10496,18 @@ function onSimAtt(d) {
   if (vorher && dtp > 5 && dtp < 500) {
     const dKurs = (Number.isFinite(t.ziel.heading) && Number.isFinite(vorher.heading))
       ? ((t.ziel.heading - vorher.heading + 540) % 360) - 180 : 0;
-    state.sim.rate = {
+    const roh = {
       roll: (t.ziel.roll - vorher.roll) / dtp,
       pitch: (t.ziel.pitch - vorher.pitch) / dtp,
       heading: dKurs / dtp,
     };
+    const alt = state.sim.rate;
+    const g = ATT_VOR_RATE_GLATT;
+    state.sim.rate = alt
+      ? { roll: alt.roll * (1 - g) + roh.roll * g,
+          pitch: alt.pitch * (1 - g) + roh.pitch * g,
+          heading: alt.heading * (1 - g) + roh.heading * g }
+      : roh;
   } else {
     state.sim.rate = null;
   }
@@ -10565,7 +10578,7 @@ function flugLauf() {
       // gleitet es deshalb jetzt ueber den ganzen Takt. Das kostet Nachlauf: Die Anzeige hinkt
       // dann rund einen Takt hinterher, bleibt dafuer ruhig. Bei fs2ff aendert sich nichts.
       const attLuecke = state.sim.attLuecke || ATT_TAU_MS;
-      const tau = clamp(attLuecke * (attLuecke > 60 ? 1.0 : 0.6), ATT_TAU_MIN, ATT_TAU_MAX);
+      const tau = clamp(attLuecke * (attLuecke > 60 ? 1.4 : 0.6), ATT_TAU_MIN, ATT_TAU_MAX);
       // Zwischen zwei Meldungen fliegt das Flugzeug weiter. Ohne Vorausberechnung steht das
       // Ziel bei FS2EFB 111 ms lang still, und die Anzeige kriecht nur hinterher - das bleibt
       // auch mit laengerer Zeitkonstante sichtbar, wie der Versuch am 29.12.2026 auf Handy und
