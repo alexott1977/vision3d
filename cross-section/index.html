@@ -2444,7 +2444,6 @@ function showTokens(tokens) {
   state.route = null;
   try { localStorage.removeItem('querschnitt.routeInfo'); } catch (e) {}
   state.flyS = null;   // sonst liegt der Positionspunkt der alten Route über dem nächsten Startplatz
-  if (state.bahnen) state.bahnen.clear();   // Baehne gehoeren zur Strecke, nicht zum Geraet
   if (state.posMarker) { state.posMarker.remove(); state.posMarker = null; }
   if (!tokens.length) state.gaforSegment = [];
   if (state.routeLayer) state.routeLayer.clearLayers();
@@ -2622,7 +2621,7 @@ function renderLegs() {
   }
   document.getElementById('legsSum').textContent = `Strecke und Export · ${fmtInt(sumNM)} NM · ${hm(sumMin / 60)}`;
   box.innerHTML = `<table><thead><tr><th>Abschnitt</th><th>Kurs</th><th>NM</th><th>min</th><th>Summe NM</th><th>Summe min</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
-    + `<div class="legnote">${eta ? 'Zeit mit Wind aus dem Modell (Plan-Höhe)' : `Zeit ohne Wind, mit ${tas} kt TAS`} · Kurs rechtweisend${eta ? ` · Ø Wind längs Strecke ${meanComp(eta.comp) >= 0 ? '+' : ''}${fmtNum(meanComp(eta.comp), 0)} kt (+ = Rückenwind)` : ''} · gestrichelt: Steig-/Sinkflug 500 ft/min</div>`
+    + `<div class="legnote">${eta ? 'Zeit mit Wind aus dem Modell (Plan-Höhe)' : `Zeit ohne Wind, mit ${tas} kt TAS`} · Kurs rechtweisend${eta ? ` · Ø Wind längs Strecke ${meanComp(eta.comp) >= 0 ? '+' : ''}${fmtNum(meanComp(eta.comp), 0)} kt (+ = Rückenwind)` : ''}</div>`
     + (() => {
       if (!full) return '';
       const key = `${r.samples.length}|${state.stepIdx}|${tas}|${r.waypoints.map((w) => w.code).join(',')}`;
@@ -7660,120 +7659,91 @@ function addAnfluege3d(T, parent) {
 const BAHN_NAH_KM = 12;        // nur Baehne in Streckennaehe zeichnen
 const BAHN_MIN_M = 100, BAHN_MAX_M = 6000;   // Plausibilitaet: alles ausserhalb ist keine Bahn
 
-// openAIP gibt Masse als { value, unit } mit Zahlencode (0 = Meter, 1 = Fuss). Die Codes sind
-// oeffentlich nicht dokumentiert, darum zaehlt zuerst der Code und danach die Plausibilitaet -
-// nicht umgekehrt. Der Grund: 1706 liegt im plausiblen Meterbereich, Schaenis hat aber 1706
-// FUSS, also 520 m. Eine Pruefung allein wuerde daraus eine dreimal zu lange Bahn machen.
-// Passt das Ergebnis nicht in 100 bis 6000 m, wird die andere Deutung versucht; passt die auch
-// nicht, wird gar nicht gezeichnet.
-function bahnMeter(o) {
-  if (o == null) return NaN;
-  const v = Number(typeof o === 'object' ? o.value : o);
-  if (!Number.isFinite(v) || v <= 0) return NaN;
-  const einheit = (typeof o === 'object' && o.unit != null) ? Number(o.unit) : null;
-  const erst = einheit === 1 ? v / FT_PER_M : v;             // 1 = Fuss, sonst Meter
-  if (erst >= BAHN_MIN_M && erst <= BAHN_MAX_M) return erst;
-  const andere = einheit === 1 ? v : v / FT_PER_M;
-  if (andere >= BAHN_MIN_M && andere <= BAHN_MAX_M) return andere;
-  return NaN;
-}
+// Bahndaten kommen aus open flightmaps, umgewandelt im eigenen Bauablauf der
+// querschnitt-app. Gleiche Herkunft wie diese Seite, also kein CORS-Problem, und mit
+// 0,04 MB gepackt faellt der Abruf nicht ins Gewicht. Der grosse Vorteil gegenueber
+// openAIP: OFMX nennt die Laengeneinheit ausdruecklich und den rechtweisenden Kurs je
+// Bahnrichtung - 99 Prozent der Bahnen haben einen. Nichts muss geraten werden.
+const BAHN_URL = 'https://alexott1977.github.io/querschnitt-app/data/bahnen.json';
+let bahnLauf = null;
 
-// Rechtweisender Kurs einer Bahn: erst das Feld, sonst die Kennung.
-function bahnKurs(r) {
-  for (const k of ['trueHeading', 'heading', 'trueBearing']) {
-    const v = Number(typeof r[k] === 'object' && r[k] ? r[k].value : r[k]);
-    if (Number.isFinite(v) && v >= 0 && v <= 360) return { grad: v, genau: true };
-  }
-  const m = String(r.designator || r.ident || '').match(/^(\d{1,2})/);
-  if (m) {
-    const z = +m[1];
-    if (z >= 1 && z <= 36) return { grad: z * 10, genau: false };
-  }
-  return null;
-}
-
-function bahnBelag(r) {
-  const s0 = r.surface;
-  const t = String((s0 && (s0.composition || s0.mainComposite || s0.mainComposit)) ?? s0 ?? '').toLowerCase();
-  if (/asp|con|bitum|paved|beton|hart/.test(t) || t === '0' || t === '1') return 'hart';
-  if (/gras|grass|turf|soil|erde|sand|gravel|kies/.test(t)) return 'gras';
-  return 'unbekannt';
-}
-
-// Baehne eines Platzes aus einer openAIP-Antwort
-function bahnenAusOa(it) {
-  const g = it && it.geometry;
-  if (!g || g.type !== 'Point') return null;
-  const [lon, lat] = g.coordinates;
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  const elevM = bahnHoeheM(it.elevation);
-  const out = [];
-  for (const r of (it.runways || [])) {
-    const dim = r.dimension || r.dimensions || r;
-    const laenge = bahnMeter(dim.length), breite = bahnMeter(dim.width);
-    const k = bahnKurs(r);
-    if (!Number.isFinite(laenge) || !k) continue;          // ohne Laenge oder Richtung: nicht zeichnen
-    out.push({ lat, lon, elevM, laenge, breite: Number.isFinite(breite) ? breite : 30,
-               kurs: k.grad, genau: k.genau, kennung: String(r.designator || r.ident || ''),
-               belag: bahnBelag(r) });
-  }
-  return { code: String(it.icaoCode || it.icao || '').toUpperCase(), name: it.name || '', baehne: out };
-}
-
-// Platzhoehe in Meter; auch hier wird das Ergebnis geprueft statt dem Einheitencode vertraut.
-function bahnHoeheM(e) {
-  if (e == null) return NaN;
-  const v = Number(typeof e === 'object' ? e.value : e);
-  if (!Number.isFinite(v)) return NaN;
-  const einheit = (typeof e === 'object' && e.unit != null) ? Number(e.unit) : null;
-  const erst = einheit === 1 ? v / FT_PER_M : v;
-  if (erst >= -500 && erst <= 5000) return erst;
-  const andere = einheit === 1 ? v : v / FT_PER_M;
-  return (andere >= -500 && andere <= 5000) ? andere : NaN;
-}
-
-// Baehne fuer Start, Ziel und die Plaetze entlang der Strecke holen - einmal je Platz.
 async function holeBahnen() {
-  const key = localStorage.getItem('querschnitt.oaKey');
-  if (!key || !state.route || !navigator.onLine) return;
-  state.bahnen = state.bahnen || new Map();
-  const codes = new Set();
-  for (const c of (state.route.codes || [])) if (/^[A-Z]{4}$/.test(c)) codes.add(c);
-  // Dazu Plaetze, die nahe genug an der Strecke liegen - gedeckelt, damit aus einer langen
-  // Strecke keine Flut von Abfragen wird.
-  const sm = state.route.samples || [];
-  let dazu = 0;
-  for (const [c, a] of (state.airports || new Map())) {
-    if (dazu >= 8) break;
-    if (codes.has(c) || !/^[A-Z]{4}$/.test(c)) continue;
-    for (let i = 0; i < sm.length; i += 5) {
-      const dLat = (sm[i].lat - a.lat) * 111.2, dLon = (sm[i].lon - a.lon) * 111.2 * Math.cos((a.lat * Math.PI) / 180);
-      if (Math.hypot(dLat, dLon) <= BAHN_NAH_KM) { codes.add(c); dazu++; break; }
-    }
-  }
-  const offen = [...codes].filter((c) => !state.bahnen.has(c));
-  if (!offen.length) return;
-  await Promise.all(offen.map(async (c) => {
+  if (state.bahnAlle || !navigator.onLine) return;
+  if (bahnLauf) return bahnLauf;            // nur ein Abruf, auch bei mehreren Aufrufen
+  bahnLauf = (async () => {
     try {
-      const r = await fetch(`https://api.core.openaip.net/api/airports?search=${encodeURIComponent(c)}&limit=5&apiKey=${encodeURIComponent(key)}`);
+      const r = await fetch(BAHN_URL, { cache: 'no-cache' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
-      const treffer = (d.items || []).map(bahnenAusOa).filter(Boolean).find((x) => x.code === c);
-      state.bahnen.set(c, treffer ? treffer.baehne : []);
+      if (!d || !d.plaetze) throw new Error('unerwarteter Aufbau');
+      state.bahnAlle = d;
+      if (show3d()) { view3d.ovKey = ''; schedule3d(); }
     } catch (e) {
-      state.bahnen.set(c, []);        // einmal gescheitert, nicht bei jedem Zeichnen erneut fragen
-      console.warn('Baehne nicht geladen', c, e.message);
+      state.bahnAlle = null;
+      console.warn('Bahnen nicht geladen:', e.message);
+    } finally {
+      bahnLauf = null;
     }
-  }));
-  if (show3d()) { view3d.ovKey = ''; schedule3d(); }
+  })();
+  return bahnLauf;
+}
+
+// Die Baehne eines Platzes in die Form bringen, die das Zeichnen braucht.
+function bahnenVonPlatz(code) {
+  const d = state.bahnAlle;
+  const p = d && d.plaetze && d.plaetze[code];
+  if (!p) return [];
+  const out = [];
+  for (const b of (p.b || [])) {
+    if (!Number.isFinite(b.l)) continue;
+    // h sind die beiden Gegenkurse; zum Zeichnen genuegt einer, das Rechteck ist symmetrisch.
+    const kurs = Array.isArray(b.h) && b.h.length ? b.h[0] : naehrungAusKennung(b.k);
+    if (kurs == null) continue;             // ohne Richtung wird nicht gezeichnet
+    const belag = /ASPH|CONC|BITUM|PAVED/i.test(b.s || '') ? 'hart'
+                : /GRAS|TURF|SOIL|SAND|GRAVEL/i.test(b.s || '') ? 'gras' : 'unbekannt';
+    // Lage: die Mitte zwischen den beiden Schwellen, wo sie vorliegen. Sonst der
+    // Platzbezugspunkt - dann liegen mehrere Baehne eines Platzes uebereinander, was
+    // ungenau aussieht, aber nicht falscher ist als eine erfundene Verschiebung.
+    let lat = p.la, lon = p.lo, genauLage = false;
+    if (Array.isArray(b.t) && b.t.length === 2) {
+      lat = (b.t[0][0] + b.t[1][0]) / 2;
+      lon = (b.t[0][1] + b.t[1][1]) / 2;
+      genauLage = true;
+    }
+    out.push({ lat, lon, elevM: p.e, laenge: b.l, breite: b.w || 30, kurs,
+               genau: Array.isArray(b.h) && b.h.length > 0, genauLage,
+               kennung: b.k || '', belag });
+  }
+  return out;
+}
+
+// Nur fuer das eine Prozent ohne Kurs: Die Kennung "16/34" meint 160 Grad missweisend.
+// In Mitteleuropa rund 3 Grad daneben, dazu die Rundung auf 10 Grad - so eine Bahn wird
+// sichtbar als "ungefaehr" gekennzeichnet.
+function naehrungAusKennung(k) {
+  const m = String(k || '').match(/^(\d{1,2})/);
+  if (!m) return null;
+  const z = +m[1];
+  return (z >= 1 && z <= 36) ? z * 10 : null;
 }
 
 function addBahnen3d(T, parent) {
   const v = view3d;
   const sm = (state.route && state.route.samples) || [];
-  if (!sm.length || !state.bahnen) return;
-  for (const [code, baehne] of state.bahnen) {
-    for (const b of baehne) {
+  if (!sm.length || !state.bahnAlle) return;
+  // Nur Plaetze in Streckennaehe durchgehen - die Datei hat ueber tausend.
+  const codes = new Set();
+  for (const c of (state.route.codes || [])) if (/^[A-Z]{4}$/.test(c)) codes.add(c);
+  for (const [c, p] of Object.entries(state.bahnAlle.plaetze)) {
+    if (codes.has(c)) continue;
+    for (let i = 0; i < sm.length; i += 4) {
+      const dLat = (sm[i].lat - p.la) * 111.2;
+      const dLon = (sm[i].lon - p.lo) * 111.2 * Math.cos((p.la * Math.PI) / 180);
+      if (Math.hypot(dLat, dLon) <= BAHN_NAH_KM) { codes.add(c); break; }
+    }
+  }
+  for (const code of codes) {
+    for (const b of bahnenVonPlatz(code)) {
       const mitte = toXY(b.lat, b.lon);
       let nah = false;
       for (const q of sm) {
@@ -7795,7 +7765,7 @@ function addBahnen3d(T, parent) {
       const geo = new T.BufferGeometry().setFromPoints([ecke(-1, -1), ecke(1, -1), ecke(1, 1), ecke(-1, -1), ecke(1, 1), ecke(-1, 1)]);
       geo.computeVertexNormals();
       const farbe = b.belag === 'gras' ? 0x5d7a4a : 0x3b3f45;
-      const mat = new T.MeshBasicMaterial({ color: farbe, transparent: true, opacity: b.genau ? 0.95 : 0.6,
+      const mat = new T.MeshBasicMaterial({ color: farbe, transparent: true, opacity: (b.genau && b.genauLage) ? 0.95 : 0.6,
                                             side: T.DoubleSide, depthWrite: false });
       const mesh = new T.Mesh(geo, mat);
       mesh.renderOrder = 2;
@@ -7823,7 +7793,7 @@ function addBahnen3d(T, parent) {
       // Beschriftung an der Bahnmitte
       const el = document.createElement('div');
       el.className = 'v3lab bahn';
-      el.textContent = `${code} ${b.kennung}${b.genau ? '' : ' (ungef\u00e4hr)'} \u00b7 ${Math.round(b.laenge)} m`;
+      el.textContent = `${code} ${b.kennung}${b.genau && b.genauLage ? '' : ' (ungef\u00e4hr)'} \u00b7 ${Math.round(b.laenge)} m`;
       v.labelBox.appendChild(el);
       v.labels.push({ el, x: mitte.x, z: mitte.z, g: grund / 1000 + 0.02, bahn: true });
     }
@@ -8472,22 +8442,6 @@ function drawSection(opts = {}) {
       taken.push({ x: tx, y: gy, hw });
       haloText(ctx, text, tx, gy - 13, '#0b4a8a', '600 10px system-ui, sans-serif');
     }
-    ctx.restore();
-  }
-  // Steig- und Sinkflug als Profil (500 ft/min): vom Gelände am Start auf Plan-Höhe, am Ende zurück
-  if (Number.isFinite(planM) && sd.terrain && N > 1) {
-    const climbKm = Math.min(len / 2, ((planM - sd.terrain[0]) * FT_PER_M / 500) / 60 * tas / NM_PER_KM);
-    const descKm = Math.min(len / 2, ((planM - sd.terrain[N - 1]) * FT_PER_M / 500) / 60 * tas / NM_PER_KM);
-    ctx.save();
-    ctx.setLineDash([2, 4]);
-    ctx.strokeStyle = '#ff9ff3';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(xOf(0), yOf(sd.terrain[0]));
-    ctx.lineTo(xOf(Math.max(0, climbKm)), yOf(planM));
-    ctx.lineTo(xOf(Math.max(0, len - descKm)), yOf(planM));
-    ctx.lineTo(xOf(len), yOf(sd.terrain[N - 1]));
-    ctx.stroke();
     ctx.restore();
   }
   // 3D-Ansicht: gelbe senkrechte Linie = aktuelle Stelle der 3D-Ansicht auf dem Querschnitt
