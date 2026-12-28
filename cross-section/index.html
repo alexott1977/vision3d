@@ -323,6 +323,16 @@
     .simstate { font-weight: 700; padding: 8px 10px; border-radius: 8px; border: 1px solid currentColor; }
     .simstate.ok { color: #2e9e4f; }
     .simhelp .askbtns { position: sticky; bottom: 0; }
+    /* Kleines Schaubild der beiden Wege vom Simulator bis in die App */
+    .simweg { margin: 10px 0 12px; }
+    .simweg-t { font-size: 12px; font-weight: 600; opacity: .85; margin: 8px 0 4px; }
+    .simweg-k { display: flex; align-items: stretch; gap: 6px; }
+    .simweg-k span { font-size: 11px; line-height: 1.35; text-align: center; }
+    .simweg-k .sw-pc, .simweg-k .sw-h {
+      flex: 1; padding: 7px 6px; border-radius: 7px; border: 1px solid rgba(255,255,255,.22);
+      background: rgba(255,255,255,.06); }
+    .simweg-k .sw-h { border-color: rgba(120,190,255,.45); background: rgba(120,190,255,.10); }
+    .simweg-k .sw-p { display: flex; align-items: center; font-size: 17px; opacity: .7; }
     .wp-label::before { display: none; }
     .aswarn { position: fixed; left: 8px; right: 8px; top: calc(8px + env(safe-area-inset-top)); z-index: 10050; max-width: 560px; margin: 0 auto; display: grid; gap: 6px; }
     .aswarn > div { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: #b71c1c; color: #fff; border: 2px solid #fff; box-shadow: 0 8px 30px rgba(0,0,0,.5); font-size: 15px; line-height: 1.35; }
@@ -5993,6 +6003,35 @@ function loadTile(url) {
 }
 
 const TERRAIN_TEX_GPS_KM = 30;   // Radius um die GPS-Position, der im Flugmodus zusätzlich abgedeckt wird
+const GELAENDE_VORLAUF_KM = 30;  // Rand um die Strecke beim Vorladen der Kartenkacheln
+
+// Die Kartenkacheln fuers Gelaende schon mit dem Wetter holen statt erst beim Oeffnen der
+// 3D-Sicht. Die Begrenzung kommt hier aus der Strecke, weil das Gittermodell erst mit der
+// 3D-Sicht entsteht; ein paar Kacheln daneben schaden nicht, denn applyTerrainTexture holt
+// Fehlendes ohnehin nach und findet den Rest dann im Zwischenspeicher des Browsers.
+async function vorladeGelaendekarte() {
+  pruefeTileGrenze();
+  const r = state.route;
+  if (!r || !r.samples || !r.samples.length || !navigator.onLine) return 0;
+  const la = r.samples.map((p) => p.lat), lo = r.samples.map((p) => p.lon);
+  const mitte = (Math.min(...la) + Math.max(...la)) / 2;
+  const mLat = GELAENDE_VORLAUF_KM / 111.2;
+  const mLon = GELAENDE_VORLAUF_KM / (111.2 * Math.cos((mitte * Math.PI) / 180));
+  const latMin = Math.min(...la) - mLat, latMax = Math.max(...la) + mLat;
+  const lonMin = Math.min(...lo) - mLon, lonMax = Math.max(...lo) + mLon;
+  let z = 13, xt0 = 0, xt1 = 0, yt0 = 0, yt1 = 0;
+  for (; z >= 7; z--) {
+    xt0 = Math.floor(lonToTileX(lonMin, z)); xt1 = Math.floor(lonToTileX(lonMax, z));
+    yt0 = Math.floor(latToTileY(latMax, z)); yt1 = Math.floor(latToTileY(latMin, z));
+    const nxz = xt1 - xt0 + 1, nyz = yt1 - yt0 + 1;
+    if (nxz * nyz <= TILE_MAX && nxz <= TILE_DIM_MAX && nyz <= TILE_DIM_MAX) break;
+  }
+  const jobs = [];
+  for (let tx = xt0; tx <= xt1; tx++) for (let ty = yt0; ty <= yt1; ty++) jobs.push(loadTile(TILE_URL(z, tx, ty)));
+  setStatus(`Landkarte f\u00fcrs Gel\u00e4nde wird geladen (${jobs.length} Kacheln) \u2026`);
+  await Promise.all(jobs);
+  return jobs.length;
+}
 async function applyTerrainTexture(net = false) {
   pruefeTileGrenze();
   const v = view3d, mesh = v.terrainMesh, T = v.THREE;
@@ -10307,44 +10346,45 @@ function showSimHelp() {
   d.className = 'askbox simhelp';
   d.innerHTML = `
     <p><b>Simulation aus MSFS 2024 \u2013 so kommen die Daten her</b></p>
+    <p><b>Wichtig:</b> Es muss <b>fs2ff in der Version 1.8.6</b> laufen. Fr\u00fchere Fassungen bleiben
+      mitten im Flug stehen. Am besten die
+      <b><a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6-100hz-instrument\" target=\"_blank\" rel=\"noopener\">Instrument-Fassung, die wir hier bereitstellen</a></b>
+      \u2013 sie liest den k\u00fcnstlichen Horizont statt der Fluglage und lieferte am 28.12.2026 im Flug
+      als einzige brauchbare Werte f\u00fcr L\u00e4ngs- und Querneigung. Alternativ das Original von
+      <a href=\"https://github.com/jeffdamp-wave/fs2ff/releases\" target=\"_blank\" rel=\"noopener\">jeffdamp-wave</a>
+      (gemeinfrei, Unlicense).</p>
+    <div class=\"simweg\">
+      <div class=\"simweg-t\">Variante A \u2013 mit fs2ff</div>
+      <div class=\"simweg-k\">
+        <span class=\"sw-pc\">PC<br><b>MSFS 2024</b><br>fs2ff</span>
+        <span class=\"sw-p\">\u2192</span>
+        <span class=\"sw-h\">Mobiltelefon<br><b>fs2ff-Br\u00fccke</b><br>Aviate-Vision3D</span>
+      </div>
+      <div class=\"simweg-t\">Variante B \u2013 mit FS2EFB</div>
+      <div class=\"simweg-k\">
+        <span class=\"sw-pc\">PC<br><b>MSFS 2024</b><br>FS2EFB</span>
+        <span class=\"sw-p\">\u2192</span>
+        <span class=\"sw-h\">Mobiltelefon<br><b>FS2EFB</b><br>fs2ff-Br\u00fccke<br>Aviate-Vision3D</span>
+      </div>
+    </div>
     <ol>
-      <li><b>Variante A \u2013 fs2ff.</b>
-        <b><a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6-100hz-instrument\" target=\"_blank\" rel=\"noopener\">fs2ff 1.8.6 mit der Lage aus
-        dem Instrument</a></b> auf dem Rechner installieren, auf dem der Simulator l\u00e4uft.
-        <b>Diese Fassung nehmen:</b> Sie liest den k\u00fcnstlichen Horizont statt der Fluglage und war
-        am 28.12.2026 die einzige mit brauchbaren Werten f\u00fcr L\u00e4ngs- und Querneigung. Fr\u00fchere
-        Fassungen als 1.8.6 bleiben ausserdem mitten im Flug stehen. Quelltext von
-        <a href=\"https://github.com/jeffdamp-wave/fs2ff/releases\" target=\"_blank\" rel=\"noopener\">jeffdamp-wave</a>,
-        gemeinfrei unter der Unlicense.
-        <br>Regler <b>ATTITUDE FREQ</b> ganz nach rechts. Bei <b>DEVICE IP</b> die
-        <b>Broadcast-Adresse</b> des Netzes eintragen, etwa <b>192.168.178.255</b>.
-        Dann die Br\u00fccke starten und hier <b>Simulation (fs2ff-AHRS-Calc)</b> anhaken \u2013
-        der AHRS-Sim-Haken ist einen Versuch wert, siehe unten.</li>
-      <li><b>Variante B \u2013 FS2EFB.</b>
-        <a href=\"https://msfsmarket.place/world/touchingcloud-util-fs2efb/\" target=\"_blank\" rel=\"noopener\">FS2EFB von TouchingCloud</a>
-        beziehen \u2013 <b>zum Ausprobieren</b>: f\u00fcr reine Fluglage- und GPS-Daten f\u00e4llt nichts an,
-        erst weitere Funktionen kosten etwas. Hier nur verlinkt, nicht mitgeliefert. In den
-        <b>Community-Ordner</b> entpacken, dann den Simulator neu starten. Im Flug sitzt FS2EFB
-        oben in der <b>Men\u00fcleiste</b> von MSFS 2024.
-        <br>Beim <b>UDP-Server</b> muss der FS-Port mit dem im Simulator \u00fcbereinstimmen.
-        Den <b>NMEA-Server</b> auf die Broadcast-Adresse setzen, etwa <b>192.168.178.255</b>,
-        <b>Port 49002</b>. Angehakt: <b>XGPS</b>, <b>XATT</b>, <b>XTRAFFIC GND</b>.
-        Dann <b>Sync IP</b> klicken und starten. Die <b>Weboberfl\u00e4che</b> von FS2EFB darf
-        <b>nicht</b> auf Port 49003 stehen \u2013 den belegt die Br\u00fccke; stell sie etwa auf 49006.
-        <br>Dann die Br\u00fccke starten und hier <b>Simulation (fs2ff \u2013 AHRS Sim)</b> anhaken.</li>
-      <li><b>Die Br\u00fccke braucht es in beiden Varianten</b>, auf dem Ger\u00e4t, das diese Seite zeigt:
+      <li><b>Variante A.</b> fs2ff 1.8.6 auf dem Simulator-Rechner starten. Regler
+        <b>ATTITUDE FREQ</b> ganz nach rechts, bei <b>DEVICE IP</b> die <b>Broadcast-Adresse</b>
+        des Netzes, etwa <b>192.168.178.255</b>. Hier <b>Simulation (fs2ff-AHRS-Calc)</b> anhaken \u2013
+        der AHRS-Sim-Haken ist einen Versuch wert.</li>
+      <li><b>Variante B.</b>
+        <a href=\"https://msfsmarket.place/world/touchingcloud-util-fs2efb/\" target=\"_blank\" rel=\"noopener\">FS2EFB</a>
+        in den <b>Community-Ordner</b> entpacken, Simulator neu starten; im Flug sitzt es oben in der
+        <b>Men\u00fcleiste</b>. FS-Port muss mit dem Simulator \u00fcbereinstimmen, <b>NMEA-Server</b> auf die
+        Broadcast-Adresse mit <b>Port 49002</b>, angehakt <b>XGPS</b>, <b>XATT</b>, <b>XTRAFFIC GND</b>,
+        dann <b>Sync IP</b> und starten. Die <b>Weboberfl\u00e4che</b> von FS2EFB darf <b>nicht</b> auf
+        Port 49003 liegen \u2013 den belegt die Br\u00fccke; etwa 49006 nehmen. Hier
+        <b>Simulation (fs2ff \u2013 AHRS Sim)</b> anhaken. Mit FS2EFB l\u00e4uft der k\u00fcnstliche Horizont
+        deutlich schneller und richtiger mit.</li>
+      <li><b>Die Br\u00fccke braucht es in beiden Varianten</b>, auf dem Ger\u00e4t mit dieser Seite:
         auf Android die <a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/android-latest\" target=\"_blank\" rel=\"noopener\">Br\u00fccken-App (APK)</a>,
-        auf PC oder Mac <a href=\"./fs2ff-bridge.py\" download>fs2ff-bridge.py</a> (Python).
-        Browser k\u00f6nnen UDP nicht selbst empfangen. <b>Port 49002</b> muss in der Firewall des
-        empfangenden Ger\u00e4ts eingehend offen sein.</li>
-      <li><b>Welcher Haken \u2013 selbst ausprobieren.</b> <b>AHRS Sim</b> \u00fcbernimmt die gemeldete
-        Lage unver\u00e4ndert \u2013 die echte Lage des Flugzeugs samt Anstellwinkel, solange der Simulator
-        brauchbare Werte liefert. <b>AHRS-Calc</b> pr\u00fcft sie und rechnet bei Unsinn aus Bahn und
-        Drehrate \u2013 tr\u00e4ger, aber unempfindlich gegen krumme Werte. Welcher der beiden mit deinem
-        Simulator und deiner Anbindung besser l\u00e4uft, zeigt nur der eigene Versuch.
-        <br><b>Erfahrungswert:</b> Mit <b>FS2EFB</b> l\u00e4uft der k\u00fcnstliche Horizont deutlich
-        schneller und richtiger mit \u2013 weil die Lagewerte brauchbar ankommen und nichts
-        gepr\u00fcft oder nachgerechnet werden muss.</li>
+        auf PC oder Mac <a href=\"./fs2ff-bridge.py\" download>fs2ff-bridge.py</a>. Browser k\u00f6nnen UDP
+        nicht selbst empfangen. <b>Port 49002</b> muss eingehend offen sein.</li>
     </ol>
     <p><b>Wenn etwas nicht stimmt</b></p>
     <ul>
@@ -11063,7 +11103,10 @@ function loadExtras() {
   showWx();
   const jobs = [loadLiveClouds(true), loadNavaids(true), loadWarnings()];
   if (NT.on && ntRead(NT_TOK)) jobs.push(ntLoad());
+  // Mit offener 3D-Sicht direkt aufbauen, sonst wenigstens die Kacheln holen - dann steht die
+  // Karte beim ersten Oeffnen der 3D-Sicht sofort statt erst nach dem Nachladen.
   if (view3d.terrainTexOn && view3d.terrainMesh) jobs.push(applyTerrainTexture(true));
+  else if (view3d.terrainTexOn) jobs.push(vorladeGelaendekarte());
   return Promise.allSettled(jobs);
 }
 // Ab hier gilt das Wetter für die Route: Karte, Tabelle, Querschnitt und 3D zeigen es
