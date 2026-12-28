@@ -2432,10 +2432,13 @@ function meldeRoute() {
   try {
     const r = state.route;
     if (!r || !(r.length > 0)) { localStorage.removeItem('querschnitt.routeInfo'); return; }
+    // Eckpunkte mitgeben, damit andere Reiter (NOTAM) die Karte auf die Strecke oeffnen koennen.
+    const la = r.samples.map((p) => p.lat), lo = r.samples.map((p) => p.lon);
     localStorage.setItem('querschnitt.routeInfo', JSON.stringify({
       km: Math.round(r.length * 10) / 10,
       codes: r.codes,
       wps: r.waypoints.map((w) => ({ code: w.code, s: Math.round(w.s * 10) / 10 })),
+      bbox: [Math.min(...lo), Math.min(...la), Math.max(...lo), Math.max(...la)].map((v) => +v.toFixed(4)),
       zeit: Date.now(),
     }));
   } catch (e) { /* Speicher voll oder gesperrt: dann eben ohne */ }
