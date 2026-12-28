@@ -598,7 +598,7 @@
       <li><b>Synthetic Vision:</b> Fahrt (GS), Höhe und Kurs aus dem GPS; <b>Querneigung</b> aus dem Lagesensor (Freigabe beim Einschalten – je nach Einbaulage ungenau, kein Ersatz für Bordinstrumente).</li>
       <li><b>Wolken:</b> auch links und rechts der Strecke (bis 50 km, am Handy 35 km) stehen sie so, wie das Modell sie dort vorhersagt: Bedeckung, Unter- und Obergrenze.</li>
       <li>Wolken, Lufträume, Orte und Karte/Straßen unter „Im Bild zeigen“ ein-/ausblenden; „Abspielen" fliegt die Strecke ab.</li>
-      <li><b>Simulation (fs2ff):</b> zeigt in der Synthetic Vision statt des echten GPS die Position aus dem Microsoft Flight Simulator (MSFS 2024). Beim Anhaken öffnet sich eine Anleitung mit allen Schritten. Nötig sind <a href="https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6" target="_blank" rel="noopener">fs2ff 1.8.6</a> (gespiegelt; <a href="https://github.com/jeffdamp-wave/fs2ff/releases" target="_blank" rel="noopener">Original von jeffdamp-wave</a>) auf dem Simulator-Rechner (frühere Fassungen bleiben mitten im Flug stehen) und auf dem anzeigenden Gerät die kleine Brücke <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> (Python) oder die Brücken-App auf Android, weil Browser die Daten von fs2ff nicht direkt empfangen können. In fs2ff gehört der Regler <b>ATTITUDE FREQ auf 50 Hz</b> und bei DEVICE IP die <b>Broadcast-Adresse</b> des Netzes, etwa 192.168.255.255. „GPS an“ und Simulation schließen sich gegenseitig aus. Am 27./28.12.2026 mit laufendem MSFS 2024 im Flug geprüft: Position und Kurs kommen sauber, Längs- und Querneigung waren unbrauchbar und werden deshalb gerechnet.</li>
+      <li><b>Simulation (fs2ff):</b> zeigt in der Synthetic Vision statt des echten GPS die Position aus dem Microsoft Flight Simulator (MSFS 2024). Beim Anhaken öffnet sich eine Anleitung mit allen Schritten. Nötig sind <a href="https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6" target="_blank" rel="noopener">fs2ff 1.8.6</a> (gespiegelt; <a href="https://github.com/jeffdamp-wave/fs2ff/releases" target="_blank" rel="noopener">Original von jeffdamp-wave</a>) auf dem Simulator-Rechner (frühere Fassungen bleiben mitten im Flug stehen) und auf dem anzeigenden Gerät die kleine Brücke <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> (Python) oder die Brücken-App auf Android, weil Browser die Daten von fs2ff nicht direkt empfangen können. In fs2ff gehört der Regler <b>ATTITUDE FREQ</b> ganz nach rechts – 50 Hz, mit der <a href="https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6-100hz" target="_blank" rel="noopener">selbst gebauten Fassung</a> 100 – und bei DEVICE IP die <b>Broadcast-Adresse</b> des Netzes, etwa 192.168.255.255. „GPS an“ und Simulation schließen sich gegenseitig aus. Am 27./28.12.2026 mit laufendem MSFS 2024 im Flug geprüft: Position und Kurs kommen sauber, Längs- und Querneigung waren unbrauchbar und werden deshalb gerechnet.</li>
     </ul>
     <h4>Niederschlags-Symbole (3D, Schätzung)</h4>
     <div class="leg"><i style="background:#4aa3ff"></i> Regen</div>
@@ -10252,8 +10252,11 @@ function showSimHelp() {
         Bit f\u00fcr Bit die Datei von
         <a href=\"https://github.com/jeffdamp-wave/fs2ff/releases\" target=\"_blank\" rel=\"noopener\">jeffdamp-wave</a>,
         gemeinfrei unter der Unlicense.</li>
-      <li>Den Regler <b>ATTITUDE FREQ</b> auf <b>50 Hz</b> schieben. Steht er niedrig, kommen nur
-        wenige Pakete je Sekunde an und das Bild wirkt tr\u00e4ge.</li>
+      <li>Den Regler <b>ATTITUDE FREQ</b> ganz nach rechts schieben. Steht er niedrig, kommen
+        nur wenige Pakete je Sekunde an und das Bild wirkt tr\u00e4ge. Bei 50 Hz liest fs2ff jedes
+        zweite Bild des Simulators, mit der
+        <a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6-100hz\" target=\"_blank\" rel=\"noopener\">Fassung mit 100 Hz</a>
+        jedes Bild. Mehr ist nicht zu holen \u2013 die Daten h\u00e4ngen am Simulatorbild.</li>
       <li>Bei <b>DEVICE IP</b> die <b>Broadcast-Adresse</b> des Netzes eintragen, zum Beispiel
         <b>192.168.255.255</b> \u2013 dann erreichen die Daten jedes Ger\u00e4t im Netz.
         Mehrere Adressen gehen auch, durch Komma getrennt.</li>
