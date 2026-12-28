@@ -598,7 +598,7 @@
       <li><b>Synthetic Vision:</b> Fahrt (GS), Höhe und Kurs aus dem GPS; <b>Querneigung</b> aus dem Lagesensor (Freigabe beim Einschalten – je nach Einbaulage ungenau, kein Ersatz für Bordinstrumente).</li>
       <li><b>Wolken:</b> auch links und rechts der Strecke (bis 50 km, am Handy 35 km) stehen sie so, wie das Modell sie dort vorhersagt: Bedeckung, Unter- und Obergrenze.</li>
       <li>Wolken, Lufträume, Orte und Karte/Straßen unter „Im Bild zeigen“ ein-/ausblenden; „Abspielen" fliegt die Strecke ab.</li>
-      <li><b>Simulation (fs2ff):</b> zeigt in der Synthetic Vision statt des echten GPS die Position aus dem Microsoft Flight Simulator (MSFS 2024). Beim Anhaken öffnet sich eine Anleitung mit allen Schritten. Nötig sind <a href="https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6" target="_blank" rel="noopener">fs2ff 1.8.6</a> (gespiegelt; <a href="https://github.com/jeffdamp-wave/fs2ff/releases" target="_blank" rel="noopener">Original von jeffdamp-wave</a>) auf dem Simulator-Rechner (frühere Fassungen bleiben mitten im Flug stehen) und auf dem anzeigenden Gerät die kleine Brücke <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> (Python) oder die Brücken-App auf Android, weil Browser die Daten von fs2ff nicht direkt empfangen können. In fs2ff gehört der Regler <b>ATTITUDE FREQ</b> ganz nach rechts – 50 Hz, mit der <a href="https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6-100hz" target="_blank" rel="noopener">selbst gebauten Fassung</a> 100 – und bei DEVICE IP die <b>Broadcast-Adresse</b> des Netzes, etwa 192.168.255.255. „GPS an“ und Simulation schließen sich gegenseitig aus. Am 27./28.12.2026 mit laufendem MSFS 2024 im Flug geprüft: Position und Kurs kommen sauber, Längs- und Querneigung waren unbrauchbar und werden deshalb gerechnet.</li>
+      <li><b>Simulation (fs2ff):</b> zeigt in der Synthetic Vision statt des echten GPS die Position aus dem Microsoft Flight Simulator (MSFS 2024). Beim Anhaken öffnet sich eine Anleitung mit allen Schritten. Nötig sind <a href="https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6" target="_blank" rel="noopener">fs2ff 1.8.6</a> (gespiegelt; <a href="https://github.com/jeffdamp-wave/fs2ff/releases" target="_blank" rel="noopener">Original von jeffdamp-wave</a>) auf dem Simulator-Rechner (frühere Fassungen bleiben mitten im Flug stehen) und auf dem anzeigenden Gerät die <b>Brücke</b>: auf Android die <a href="https://github.com/alexott1977/querschnitt-app/releases/tag/android-latest" target="_blank" rel="noopener">Brücken-App (APK)</a>, auf PC oder Mac <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> (Python). Browser können die Daten von fs2ff nicht direkt empfangen. In fs2ff gehört der Regler <b>ATTITUDE FREQ</b> ganz nach rechts – 50 Hz, mit der <a href="https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6-100hz" target="_blank" rel="noopener">selbst gebauten Fassung</a> 100 – und bei DEVICE IP die <b>Broadcast-Adresse</b> des Netzes, etwa 192.168.255.255. Mit <b>Simulation (fs2ff 100 Hz)</b> statt <b>Simulation (fs2ff)</b> werden Längs- und Querneigung <b>unverändert übernommen</b> – ohne Prüfung und ohne Ersatzrechnung. Das ist die ehrlichere Anzeige, solange der Simulator brauchbare Lagewerte liefert, denn sie zeigt die echte Lage des Flugzeugs samt Anstellwinkel. Liefert er Unsinn, steht der Unsinn dann aber auch im Bild. Die höhere Paketrate der 100-Hz-Fassung ändert nichts an der Richtigkeit der Werte, nur an ihrer Anzahl. „GPS an“ und Simulation schließen sich gegenseitig aus. Am 27./28.12.2026 mit laufendem MSFS 2024 im Flug geprüft: Position und Kurs kommen sauber, Längs- und Querneigung waren unbrauchbar und werden deshalb gerechnet.</li>
     </ul>
     <h4>Niederschlags-Symbole (3D, Schätzung)</h4>
     <div class="leg"><i style="background:#4aa3ff"></i> Regen</div>
@@ -735,6 +735,7 @@
         <label><input id="flyMap" type="checkbox"> Karte/Straßen (online)</label>
         <label title="Mit GPS, Simulation und beim Abspielen: Name, Klasse und Frequenz des nächsten Luftraums"><input id="asWarnOn" type="checkbox"> Luftraumwarnung 2 min vorher</label>
         <label title="Position aus dem Microsoft Flight Simulator (MSFS 2024) über fs2ff. Beim Anhaken erscheint die Anleitung."><input id="flySim" type="checkbox"> Simulation (fs2ff)</label>
+        <label title="Wie Simulation (fs2ff), aber Längs- und Querneigung werden unverändert übernommen statt bei Unsinn gerechnet. Nur sinnvoll, wenn der Simulator brauchbare Lagewerte liefert."><input id="flySimRoh" type="checkbox"> Simulation (fs2ff 100 Hz)</label>
       </div>
       <span id="cloudSrc" class="cloudsrc"></span>
     </div>
@@ -6474,6 +6475,14 @@ function drawHud3d(s, flyKm, on) {
   if (msg) o += `<text x="${cx}" y="${h - 14}" text-anchor="middle" fill="${RED}" stroke="#fff" stroke-width="3" paint-order="stroke" font-size="17" font-weight="800">${msg}</text>`;
   // Die Nase kommt dann nicht aus dem Simulator, sondern ist gerechnet. Das muss im Bild stehen:
   // Ein Horizont, den man fuer eine gemessene Lage haelt, ist gefaehrlicher als gar keiner.
+  // Im Rohbetrieb kommt die Lage ungeprueft aus dem Simulator. Das gehoert ins Bild, damit
+  // niemand einen geprueften Horizont vor sich glaubt.
+  if (state.sim && state.sim.roh && state.tilt && state.tilt.active) {
+    const txt = 'LAGE DIREKT AUS DEM SIMULATOR';
+    const br = Math.round(txt.length * 7.1) + 16;
+    o += `<rect x="${(cx - br / 2).toFixed(0)}" y="${h - 48}" width="${br}" height="21" rx="4" fill="rgba(0,0,0,0.6)" stroke="${GREEN}"/>`;
+    o += `<text x="${cx}" y="${h - 33}" text-anchor="middle" fill="${GREEN}" font-size="11" font-weight="700">${txt}</text>`;
+  }
   if (state.tilt && (state.tilt.nasErsatz || state.tilt.querErsatz)) {
     const txt = (state.tilt.nasErsatz && state.tilt.querErsatz)
       ? 'NASE UND QUERNEIGUNG GERECHNET'
@@ -10115,9 +10124,21 @@ function onSimAtt(d) {
       && (!state.sim.querSpurAt || jetzt - state.sim.querSpurAt > 1000)) {
     querPunkt(jetzt, d.heading_deg);
   }
-  // Erst pruefen, ob die gemeldeten Werte ueberhaupt von einem Flugzeug stammen koennen.
-  naseWache(jetzt, d.pitch_deg);
-  querWache(jetzt, d.bank_deg);
+  // Im Rohbetrieb ("Simulation (fs2ff 100 Hz)") werden die gemeldeten Werte unveraendert
+  // uebernommen: keine Pruefung, kein Ersatz. Das ist die bessere Anzeige, SOLANGE der Simulator
+  // brauchbare Werte liefert - sie zeigt die echte Lage des Flugzeugs samt Anstellwinkel, nicht
+  // nur die Richtung des Flugwegs. Liefert er Unsinn, steht der Unsinn dann auch im Bild.
+  if (state.sim.roh) {
+    if (state.tilt.nasErsatz || state.tilt.querErsatz) {
+      state.tilt.nasErsatz = false; state.tilt.querErsatz = false;
+      state.sim.nasVerdachtAt = 0; state.sim.nasGutAt = 0;
+      state.sim.querVerdachtAt = 0; state.sim.querGutAt = 0;
+    }
+  } else {
+    // Erst pruefen, ob die gemeldeten Werte ueberhaupt von einem Flugzeug stammen koennen.
+    naseWache(jetzt, d.pitch_deg);
+    querWache(jetzt, d.bank_deg);
+  }
   let qErsatz = t.querErsatz ? querWinkel() : null;
   if (t.querErsatz && !Number.isFinite(qErsatz)) {
     // Wie bei der Nase: nie zurueck auf den als unbrauchbar erkannten Wert.
@@ -10260,9 +10281,10 @@ function showSimHelp() {
       <li>Bei <b>DEVICE IP</b> die <b>Broadcast-Adresse</b> des Netzes eintragen, zum Beispiel
         <b>192.168.255.255</b> \u2013 dann erreichen die Daten jedes Ger\u00e4t im Netz.
         Mehrere Adressen gehen auch, durch Komma getrennt.</li>
-      <li>Auf dem Ger\u00e4t, das diese Seite zeigt, die <b>Br\u00fccke</b> laufen lassen:
-        <a href="./fs2ff-bridge.py" download>fs2ff-bridge.py</a> auf PC oder Mac, auf Android die
-        Br\u00fccken-App. Browser k\u00f6nnen UDP nicht selbst empfangen.</li>
+      <li>Auf dem Ger\u00e4t, das diese Seite zeigt, die <b>Br\u00fccke</b> laufen lassen: auf Android
+        die <a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/android-latest\" target=\"_blank\" rel=\"noopener\">Br\u00fccken-App (APK)</a>,
+        auf PC oder Mac <a href=\"./fs2ff-bridge.py\" download>fs2ff-bridge.py</a> (Python).
+        Browser k\u00f6nnen UDP nicht selbst empfangen.</li>
       <li><b>Port 49002</b> muss in der Firewall des empfangenden Ger\u00e4ts eingehend offen sein.</li>
     </ol>
     <p><b>Wenn etwas nicht stimmt</b></p>
@@ -10327,6 +10349,9 @@ function setSimMode(on) {
     state.sim.bahnLetzt = null;
     state.tilt.querErsatz = false; state.sim.querHist = null; state.sim.querLetzt = null;
     state.sim.querVerdachtAt = 0; state.sim.querGutAt = 0; state.sim.querSpurAt = 0;
+    state.sim.roh = false;
+    const rohCb = document.getElementById('flySimRoh');
+    if (rohCb) rohCb.checked = false;
     if (view3d.flugRaf) { cancelAnimationFrame(view3d.flugRaf); view3d.flugRaf = 0; }
     setFlightMode(false);
     drawGpsOnMap();
@@ -11440,7 +11465,26 @@ function init() {
   document.getElementById('tiltCal').addEventListener('click', calibrateTilt);
   // Simulation (fs2ff): simulierte GPS-/Lagedaten aus MSFS statt echtem GPS/Lagesensor
   const flySimCb = document.getElementById('flySim');
-  if (flySimCb) flySimCb.addEventListener('change', () => setSimMode(flySimCb.checked));
+  const flyRohCb = document.getElementById('flySimRoh');
+  // Beide Haken starten dieselbe Verbindung; sie unterscheiden sich nur darin, ob Nase und
+  // Querneigung geprueft und notfalls gerechnet werden. Deshalb schliessen sie sich aus.
+  if (flySimCb) {
+    flySimCb.addEventListener('change', () => {
+      if (flySimCb.checked && flyRohCb) flyRohCb.checked = false;
+      state.sim.roh = false;
+      setSimMode(flySimCb.checked);
+    });
+  }
+  if (flyRohCb) {
+    flyRohCb.addEventListener('change', () => {
+      if (flyRohCb.checked && flySimCb) flySimCb.checked = false;
+      state.sim.roh = flyRohCb.checked;
+      if (flyRohCb.checked) {
+        setStatus('Simulation: Lagewerte werden unver\u00e4ndert \u00fcbernommen \u2013 keine Pr\u00fcfung, kein Ersatz.');
+      }
+      setSimMode(flyRohCb.checked);
+    });
+  }
   // IFR-Verfahren (Anflüge, später SID und STAR) in der 3D-Sicht
   state.ifrOn = localStorage.getItem('querschnitt.ifrOn') !== '0';
   const flyIfr = document.getElementById('flyIfr');
