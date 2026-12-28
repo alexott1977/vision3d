@@ -325,6 +325,11 @@
     .simstate { font-weight: 700; padding: 8px 10px; border-radius: 8px; border: 1px solid currentColor; }
     .simstate.ok { color: #2e9e4f; }
     .simhelp .askbtns { position: sticky; bottom: 0; }
+    .ahrstab { width: 100%; border-collapse: collapse; margin: 6px 0 8px; font-size: 11px; }
+    .ahrstab th, .ahrstab td { border: 1px solid rgba(255,255,255,.18); padding: 3px 5px;
+      text-align: left; vertical-align: top; line-height: 1.3; }
+    .ahrstab th { background: rgba(255,255,255,.08); font-weight: 600; }
+    .ahrstab td:first-child { opacity: .75; }
     /* Kleines Schaubild der beiden Wege vom Simulator bis in die App */
     .simweg { margin: 10px 0 12px; }
     .simweg-t { font-size: 12px; font-weight: 600; opacity: .85; margin: 8px 0 4px; }
@@ -6014,6 +6019,12 @@ function pruefeTileGrenze() {
 // halten, was sie verspricht, und auf dem Handy faellt die Grenze kleiner aus als am Rechner.
 function texMb() { pruefeTileGrenze(); return Math.max(1, Math.round(TILE_MAX * TILE_MB_JE_KACHEL)); }
 const TILE_URL = (z, x, y) => `https://${'abc'[(x + y) % 3]}.tile.opentopomap.org/${z}/${x}/${y}.png`;
+// Die Luftfahrtkacheln von openAIP sind DURCHSICHTIG - sie zeigen Lufträume, Plätze und
+// Funkfeuer, aber keinen Untergrund. Darum werden sie nicht statt der Höhenfarben gezeichnet,
+// sondern darüber: Die Leinwand wird weiß gefüllt, und das Geländemodell behält seine
+// Eckpunktfarben. Die Grafikeinheit multipliziert beides - wo openAIP nichts zeichnet, bleibt
+// Weiß mal Höhenfarbe genau die Höhenfarbe, und die Luftfahrtzeichnung liegt sichtbar darauf.
+const TILE_URL_OA = (z, x, y, k) => `https://api.tiles.openaip.net/api/data/openaip/${z}/${x}/${y}.png?apiKey=${encodeURIComponent(k)}`;
 function lonToTileX(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
 function latToTileY(lat, z) { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z); }
 function loadTile(url) {
@@ -6054,19 +6065,22 @@ async function vorladeGelaendekarte() {
   await Promise.all(jobs);
   return jobs.length;
 }
-async function applyTerrainTexture(net = false) {
+async function applyTerrainTexture(net = false, quelle = 'topo') {
   pruefeTileGrenze();
+  const oaKey = quelle === 'oa' ? localStorage.getItem('querschnitt.oaKey') : null;
+  if (quelle === 'oa' && !oaKey) { showTerrainTex('aus'); return; }   // ohne Schluessel nur Hoehenfarben
   const v = view3d, mesh = v.terrainMesh, T = v.THREE;
   if (!mesh || !T || !show3d()) return;   // unsichtbar nichts laden, setActiveView() holt es nach
   // Im Flugmodus fließt die GPS-Position (grob gerundet) in den Schlüssel ein: weicht man weit von der
   // Strecke ab, löst die neue Position ein Nachladen aus, statt beim alten (weit entfernten) Ausschnitt zu bleiben.
   const posKey = (v.flight && state.pos) ? `|p${state.pos.lat.toFixed(1)},${state.pos.lon.toFixed(1)}` : '';
-  const key = (state.route && state.route.length ? state.route.length.toFixed(1) : '') + '|' + (el.route.value || '') + posKey;
-  if (v.terrainTex && v.terrainTexKey === key) { showTerrainTex(true); return; }   // schon gebaut
+  const key = quelle + '|' + (state.route && state.route.length ? state.route.length.toFixed(1) : '') + '|' + (el.route.value || '') + posKey;
+  const fertig = quelle === 'oa' ? v.oaTex : v.terrainTex;
+  if (fertig && v.terrainTexKey === key) { showTerrainTex(quelle); return; }   // schon gebaut
   // Für dieselbe Strecke und im Flug (GPS) genügt das einmal gegebene Ja
   const n = state.net;
   if (!net && n.tex !== netScope() && !(v.flight && n.tex !== null)) {
-    showTerrainTex(!!v.terrainTex);
+    showTerrainTex((quelle === 'oa' ? v.oaTex : v.terrainTex) ? quelle : 'aus');
     if (planning()) setStatus('Die 3D-Landkarte lädt zusammen mit dem Wetter, sobald du „Wetter laden“ antippst.');
     checkNet();
     return;
@@ -6097,11 +6111,11 @@ async function applyTerrainTexture(net = false) {
   }
   const nx = xt1 - xt0 + 1, ny = yt1 - yt0 + 1;
   const cv = document.createElement('canvas'); cv.width = nx * TILE_SIZE; cv.height = ny * TILE_SIZE;
-  const cx = cv.getContext('2d'); cx.fillStyle = '#c8d8c0'; cx.fillRect(0, 0, cv.width, cv.height);
+  const cx = cv.getContext('2d'); cx.fillStyle = quelle === 'oa' ? '#ffffff' : '#c8d8c0'; cx.fillRect(0, 0, cv.width, cv.height);
   let okTiles = 0;
   const jobs = [];
   for (let tx = xt0; tx <= xt1; tx++) for (let ty = yt0; ty <= yt1; ty++) {
-    jobs.push(loadTile(TILE_URL(z, tx, ty)).then((img) => { if (img) { cx.drawImage(img, (tx - xt0) * TILE_SIZE, (ty - yt0) * TILE_SIZE); okTiles++; } }));
+    jobs.push(loadTile(quelle === 'oa' ? TILE_URL_OA(z, tx, ty, oaKey) : TILE_URL(z, tx, ty)).then((img) => { if (img) { cx.drawImage(img, (tx - xt0) * TILE_SIZE, (ty - yt0) * TILE_SIZE); okTiles++; } }));
   }
   await Promise.all(jobs);
   const allTiles = nx * ny;
@@ -6127,19 +6141,29 @@ async function applyTerrainTexture(net = false) {
     uv[j + 1] = 1 - (latToTileY(lat, z) * TILE_SIZE - originY) / cv.height; // Textur flipY = true
   }
   mesh.geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
-  if (v.terrainTex) { try { v.terrainTex.dispose(); } catch (e) {} }
-  v.terrainTex = tex; v.terrainTexKey = key;
-  showTerrainTex(true);
+  const altTex = quelle === 'oa' ? v.oaTex : v.terrainTex;
+  if (altTex) { try { altTex.dispose(); } catch (e) {} }
+  if (quelle === 'oa') v.oaTex = tex; else v.terrainTex = tex;
+  v.terrainTexKey = key;
+  showTerrainTex(quelle);
   setStatus(`Kartentextur geladen (Zoom ${z}, ${okTiles} Kacheln).`);
 }
 
-function showTerrainTex(on) {
+// Drei Zustaende: 'topo' = Landkarte deckend, 'oa' = Luftfahrtauflage ueber den Hoehenfarben,
+// alles andere = nur Hoehenfarben. Fuer 'oa' bleibt vertexColors an, damit die Hoehenfarben
+// unter der durchsichtigen Auflage durchscheinen.
+function showTerrainTex(wie) {
   const v = view3d, mesh = v.terrainMesh, T = v.THREE;
   if (!mesh || !T) return;
-  if (on && v.terrainTex) {
+  const modus = wie === true ? 'topo' : wie;
+  if (modus === 'topo' && v.terrainTex) {
     if (!v.terrainTexMat) v.terrainTexMat = new T.MeshBasicMaterial({ side: T.DoubleSide });
     v.terrainTexMat.map = v.terrainTex; v.terrainTexMat.needsUpdate = true;
     mesh.material = v.terrainTexMat;
+  } else if (modus === 'oa' && v.oaTex) {
+    if (!v.oaMat) v.oaMat = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide });
+    v.oaMat.map = v.oaTex; v.oaMat.needsUpdate = true;
+    mesh.material = v.oaMat;
   } else {
     mesh.material = v.terrainBaseMat;
   }
@@ -6148,7 +6172,7 @@ function showTerrainTex(on) {
 
 function setTerrainTexture(on) {
   view3d.terrainTexOn = on;
-  if (on) applyTerrainTexture(); else showTerrainTex(false);
+  if (on) applyTerrainTexture(); else applyTerrainTexture(false, 'oa');   // abgewaehlt: Luftfahrtauflage statt nackter Hoehenfarben
   recolorTerrain();   // ohne Karte: Höhenstufen, mit Karte: Luftbild-Farben darunter
 }
 
@@ -10584,6 +10608,19 @@ function showSimHelp() {
         Port 49003 liegen \u2013 den belegt die Br\u00fccke; etwa 49006 nehmen. Hier
         <b>Simulation (fs2ff \u2013 AHRS Sim)</b> anhaken. Mit FS2EFB l\u00e4uft der k\u00fcnstliche Horizont
         deutlich schneller und richtiger mit.</li>
+      <li><b>Die beiden Haken im Vergleich.</b>
+        <table class=\"ahrstab\">
+          <tr><th></th><th>AHRS Sim</th><th>AHRS-Calc</th></tr>
+          <tr><td>Lage kommt</td><td>unver\u00e4ndert aus dem Simulator</td><td>gerechnet aus Bahn, Fahrt, Drehrate</td></tr>
+          <tr><td>Anstellwinkel</td><td>ja \u2013 die echte Lage</td><td>nein \u2013 die Richtung des Flugwegs</td></tr>
+          <tr><td>Bei krummen Werten</td><td>der Unsinn steht im Bild</td><td>wird erkannt und ersetzt</td></tr>
+          <tr><td>Reaktion</td><td>sofort</td><td>tr\u00e4ger, weil erst gepr\u00fcft wird</td></tr>
+          <tr><td>Gedacht f\u00fcr</td><td>FS2EFB, fs2ff-Instrument</td><td>fs2ff mit der gewohnten Lagequelle</td></tr>
+        </table>
+        Welcher mit deinem Simulator besser l\u00e4uft, zeigt nur der eigene Versuch.
+        <b>Erfahrungswert:</b> Mit <b>FS2EFB</b> l\u00e4uft der k\u00fcnstliche Horizont deutlich
+        schneller und richtiger mit \u2013 weil die Lagewerte brauchbar ankommen und nichts
+        nachgerechnet werden muss.</li>
       <li><b>Die Br\u00fccke braucht es in beiden Varianten</b>, auf dem Ger\u00e4t mit dieser Seite:
         auf Android die <a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/android-latest\" target=\"_blank\" rel=\"noopener\">Br\u00fccken-App (APK)</a>,
         auf PC oder Mac <a href=\"./fs2ff-bridge.py\" download>fs2ff-bridge.py</a>. Browser k\u00f6nnen UDP
