@@ -10612,8 +10612,14 @@ function setSimMode(on) {
       setActiveView('3d');
       const sv = document.getElementById('view3d');
       if (sv) sv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setStatus('Simulation: verbinde mit der Brücke … warte auf Daten aus MSFS.');
+    } else {
+      // Ohne Strecke zeichnet die Synthetic Vision nichts, und bisher sagte das niemand:
+      // Die Brücke lieferte Daten, der Haken war gesetzt, und trotzdem blieb alles stehen.
+      // Auf einem frisch geöffneten Gerät ist genau das der Normalfall.
+      setStatus('Simulation an, aber es fehlt noch eine Route: Die 3D-Sicht braucht eine Strecke. '
+        + 'Unter „Karte“ Start und Ziel antippen oder oben eine Kennung eingeben.', true);
     }
-    setStatus('Simulation: verbinde mit der Brücke … warte auf Daten aus MSFS.');
     showSimHelp();
   } else {
     if (state.sim.es) { state.sim.es.close(); state.sim.es = null; }
