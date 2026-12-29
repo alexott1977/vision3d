@@ -171,6 +171,20 @@
     .v3lab .rppsym { color: #000; text-shadow: 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
     .v3lab.pr { color: #c4b5fd; font-weight: 700; font-size: 11px; }
     .v3lab.rp.frei { color: #e2e2e2; font-weight: 600; }
+    /* Die Blase am Haltefix: ohne Begrenzung lief sie auf dem Handy links und
+       rechts aus der Karte heraus und war dort nicht mehr lesbar. */
+    .leaflet-tooltip.hold-tip { width: max-content; max-width: min(78vw, 270px);
+      white-space: normal; line-height: 1.35; font-size: 12px; }
+
+    /* Sektorbeschriftung im Warteverfahren: kein Kasten, damit die Karte
+       darunter sichtbar bleibt - der Sektor ist ohnehin schon eingefaerbt. */
+    .leaflet-tooltip.hold-sek { background: transparent; border: 0; box-shadow: none;
+      color: #0d2a52; font-size: 12px; font-weight: 700; padding: 0;
+      text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+    .leaflet-tooltip.hold-sek::before { display: none; }
+    html.dark .leaflet-tooltip.hold-sek { color: #eaf1ff;
+      text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000; }
+
     /* In der Synthetic Vision nur Luftraum-Labels zeigen (Orte/Wolken ausblenden) */
     .v3labels.svmode .v3lab:not(.as):not(.apr):not(.wp) { display: none; }
     /* …es sei denn, „Orte & Plätze" ist an: dann Städte und Flugplätze wieder zeigen */
@@ -8731,6 +8745,71 @@ function holdOval(lat, lon, inbound, rechts, beinNm, rNm) {
   return pts;
 }
 
+/* Naehe zur Sektorgrenze. Die ICAO raeumt an jeder Grenze einen Streifen von
+   5 Grad ein, in dem der Pilot BEIDE angrenzenden Verfahren fliegen darf
+   (SKYbrary: "a zone of flexibility of 5 deg on either side of each boundary").
+   Wer knapp an der Grenze ist, soll das lesen koennen - sonst sieht er eine
+   Trennschaerfe, die es in der Vorschrift gar nicht gibt. */
+function holdGrenzNaehe(inbound, kurs, rechts) {
+  if (!Number.isFinite(kurs)) return null;
+  const d = (((rechts ? kurs - inbound : inbound - kurs) % 360) + 360) % 360;
+  for (const g of [110, 180, 290]) {
+    const ab = Math.abs(d - g);
+    if (Math.min(ab, 360 - ab) <= 5) {
+      // die beiden Arten links und rechts der Grenze
+      const a1 = holdEinflug(inbound, rechts ? inbound + g - 6 : inbound - g + 6, rechts);
+      const a2 = holdEinflug(inbound, rechts ? inbound + g + 6 : inbound - g - 6, rechts);
+      return { grenze: g, arten: [a1, a2] };
+    }
+  }
+  return null;
+}
+
+/* Ein Kreisausschnitt um den Fix, von Peilung b1 im Uhrzeigersinn bis b2. */
+function holdKeil(lat, lon, b1, b2, rKm) {
+  const D = Math.PI / 180, dNm = rKm / 1.852;
+  const pts = [[lat, lon]];
+  let spanne = (((b2 - b1) % 360) + 360) % 360;
+  if (spanne === 0) spanne = 360;
+  const n = Math.max(8, Math.round(spanne / 5));
+  for (let i = 0; i <= n; i++) {
+    const b = (b1 + (spanne * i) / n) * D;
+    pts.push(holdVersatz(lat, lon, Math.sin(b) * dNm, Math.cos(b) * dNm));
+  }
+  pts.push([lat, lon]);
+  return pts;
+}
+
+/* Die drei Einflugsektoren als durchsichtige Kreisausschnitte um den Fix.
+   ACHTUNG, der haeufigste Denkfehler - ich bin ihm beim Nachrechnen selbst
+   aufgesessen: Die ICAO legt die Sektoren ueber den STEUERKURS beim Erreichen des
+   Fixes fest (SKYbrary: "three entry sectors based upon the heading at which the
+   aircraft approaches the holding fix"). Auf der Karte will man aber sehen, WO man
+   herkommt - und das ist der Gegenkurs, also um 180 Grad gedreht. Wer das
+   verwechselt, faerbt die Karte genau falsch herum ein.
+   Mit d = (Steuerkurs - inbound) mod 360 gilt beim Rechtsverfahren:
+     teardrop d 110..180, parallel d 180..290, direkt sonst.
+   Umgerechnet auf die Peilung vom Fix zum Flugzeug, a = (Peilung - inbound):
+     parallel a 0..110, direkt a 110..290, teardrop a 290..360.
+   Beim Linksverfahren spiegelt sich a an der Linie des Einflugkurses.
+   Geprueft an sechs gerechneten Beispielen aus zwei unabhaengigen Quellen. */
+const HOLD_SEKTOR_KM = 15;
+const HOLD_FARBE = { direkt: '#2e7d32', teardrop: '#ef6c00', parallel: '#6a1b9a' };
+const HOLD_NAME  = { direkt: 'Direkt', teardrop: 'Teardrop', parallel: 'Parallel' };
+
+function holdSektoren(lat, lon, ib, rechts, rKm) {
+  const vz = rechts ? 1 : -1;
+  const B = (a) => ((((ib + vz * a) % 360) + 360) % 360);
+  const teile = [[0, 110, 'parallel'], [110, 290, 'direkt'], [290, 360, 'teardrop']];
+  return teile.map(([a1, a2, art]) => ({
+    art,
+    farbe: HOLD_FARBE[art],
+    name: HOLD_NAME[art],
+    pts: holdKeil(lat, lon, rechts ? B(a1) : B(a2), rechts ? B(a2) : B(a1), rKm),
+    mitte: B((a1 + a2) / 2),
+  }));
+}
+
 /* Der Einflugweg vom Fix aus, je nach Art. Bewusst schematisch: er zeigt die
    Form, nicht eine auf die Sekunde geflogene Bahn. */
 function holdEinflugWeg(lat, lon, inbound, rechts, beinNm, rNm, art) {
@@ -8775,9 +8854,11 @@ async function holdFragen(lat, lon) {
       lat.toFixed(4) + ' / ' + lon.toFixed(4) +
       (Number.isFinite(kurs) ? ' · dein Steuerkurs ' + Math.round(kurs) + '°' : ' · kein Steuerkurs bekannt') +
     '</p>' +
-    '<label style="display:block;font-size:13px;margin-bottom:8px">Einflugkurs (inbound)' +
-      '<input id="h-ib" type="number" min="1" max="360" value="' +
-      (Number.isFinite(kurs) ? Math.round(kurs) : 360) + '" style="width:100%;margin-top:3px"></label>' +
+    '<label style="display:block;font-size:13px;margin-bottom:2px">Einflugkurs (inbound) des Verfahrens' +
+      '<input id="h-ib" type="number" min="1" max="360" required placeholder="z. B. 270" ' +
+      'style="width:100%;margin-top:3px"></label>' +
+    '<p style="margin:0 0 8px;font-size:11.5px;opacity:.72;line-height:1.35">Aus Karte oder Freigabe \u2013 ' +
+      '<b>nicht</b> dein Steuerkurs. Es ist der Kurs, auf dem du im Verfahren den Fix anfliegst.</p>' +
     '<label style="display:block;font-size:13px;margin-bottom:8px">Kurven' +
       '<select id="h-ri" style="width:100%;margin-top:3px">' +
       '<option value="1">rechts (Standard)</option><option value="0">links</option></select></label>' +
@@ -8788,8 +8869,8 @@ async function holdFragen(lat, lon) {
     '<label style="display:block;font-size:13px;margin-bottom:14px">Geschwindigkeit (TAS, kt)' +
       '<input id="h-v" type="number" min="60" max="300" value="100" style="width:100%;margin-top:3px"></label>' +
     '<menu style="display:flex;gap:8px;justify-content:flex-end;margin:0;padding:0">' +
-      '<button value="" class="sec">Abbrechen</button>' +
-      '<button value="loesch" class="sec">Entfernen</button>' +
+      '<button value="" class="sec" formnovalidate>Abbrechen</button>' +
+      '<button value="loesch" class="sec" formnovalidate>Entfernen</button>' +
       '<button value="ok" class="pri">Einzeichnen</button>' +
     '</menu></form>';
   document.body.appendChild(d);
@@ -8800,7 +8881,10 @@ async function holdFragen(lat, lon) {
   if (d.returnValue === 'loesch') { holdLoeschen(); return; }
   if (d.returnValue !== 'ok') return;
 
-  const ib = ((+d.querySelector('#h-ib').value % 360) + 360) % 360 || 360;
+  // Kein stiller Rueckfall auf 360: ein nicht eingegebener Einflugkurs waere geraten.
+  const ibRoh = (d.querySelector('#h-ib').value || '').trim();
+  if (!ibRoh) { setStatus('Kein Einflugkurs angegeben – nichts eingezeichnet.'); return; }
+  const ib = ((+ibRoh % 360) + 360) % 360;
   const rechts = d.querySelector('#h-ri').value === '1';
   const bein = +d.querySelector('#h-be').value;
   const v = Math.max(40, +d.querySelector('#h-v').value || 100);
@@ -8812,30 +8896,62 @@ async function holdFragen(lat, lon) {
   // kommt und 'Direkt' liest, kurvt auf der falschen Seite in das Verfahren ein.
   // Lieber nichts sagen als etwas Erfundenes.
   const art = holdEinflug(ib, kurs, rechts);
+  const nah = holdGrenzNaehe(ib, kurs, rechts);
 
   holdLoeschen();
   holdLayer = L.layerGroup().addTo(state.map);
-  // Durchsichtig, damit die Karte darunter lesbar bleibt - ausdruecklicher Wunsch.
+
+  // Zuerst die Sektoren, damit Oval und Einflugweg darueber liegen. Sehr
+  // durchsichtig: die Karte darunter muss lesbar bleiben.
+  for (const sek of holdSektoren(lat, lon, ib, rechts, HOLD_SEKTOR_KM)) {
+    L.polygon(sek.pts, { color: sek.farbe, weight: 1, opacity: 0.45,
+                         fillColor: sek.farbe, fillOpacity: sek.art === art ? 0.17 : 0.07,
+                         dashArray: '4 4', interactive: false }).addTo(holdLayer);
+    // Beschriftung auf halber Strecke in der Mitte des Sektors
+    const mD = sek.mitte * Math.PI / 180, dNm = (HOLD_SEKTOR_KM * 0.62) / 1.852;
+    L.marker(holdVersatz(lat, lon, Math.sin(mD) * dNm, Math.cos(mD) * dNm), { opacity: 0 })
+      .addTo(holdLayer)
+      .bindTooltip('<span style="color:' + sek.farbe + '">\u25cf</span> ' + sek.name +
+                   (sek.art === art ? ' \u2190 <b>du</b>' : ''),
+                   { permanent: true, direction: 'center', className: 'hold-sek' });
+  }
+
+  // Die Linie des Einflugkurses durch den Fix: sie trennt die Sektoren sichtbar
+  // und zeigt zugleich, auf welcher Seite das Verfahren liegt.
+  const ibD = ib * Math.PI / 180, weitNm = HOLD_SEKTOR_KM / 1.852;
+  L.polyline([holdVersatz(lat, lon, -Math.sin(ibD) * weitNm, -Math.cos(ibD) * weitNm),
+              [lat, lon],
+              holdVersatz(lat, lon, Math.sin(ibD) * weitNm, Math.cos(ibD) * weitNm)],
+             { color: '#0d47a1', weight: 1.5, opacity: 0.5, dashArray: '2 6',
+               interactive: false }).addTo(holdLayer);
+
   L.polygon(holdOval(lat, lon, ib, rechts, beinNm, rNm),
             { color: '#1e88e5', weight: 2.5, opacity: 0.75, fillColor: '#64b5f6', fillOpacity: 0.16 })
     .addTo(holdLayer);
   if (art) {
-    const farbe = { direkt: '#2e7d32', teardrop: '#ef6c00', parallel: '#6a1b9a' }[art];
     L.polyline(holdEinflugWeg(lat, lon, ib, rechts, beinNm, rNm, art),
-               { color: farbe, weight: 3, opacity: 0.7, dashArray: '7 5' }).addTo(holdLayer);
+               { color: HOLD_FARBE[art], weight: 3, opacity: 0.7, dashArray: '7 5' }).addTo(holdLayer);
   }
   L.circleMarker([lat, lon], { radius: 5, color: '#0d47a1', weight: 2, opacity: 0.9,
                                fillColor: '#fff', fillOpacity: 0.85 }).addTo(holdLayer);
-  const name = art ? { direkt: 'Direkt', teardrop: 'Teardrop', parallel: 'Parallel' }[art] : null;
+  const name = art ? HOLD_NAME[art] : null;
   L.marker([lat, lon], { opacity: 0 }).addTo(holdLayer).bindTooltip(
-    'Warteverfahren · inbound ' + String(ib).padStart(3, '0') + '° · ' +
-    (rechts ? 'rechts' : 'links') + ' · ' + bein.toString().replace('.', ',') + ' min<br>' +
-    (name ? 'Einflug: <b>' + name + '</b>'
+    // Knapp halten: auf dem Handy verdeckt jede weitere Zeile die Karte.
+    'inbound ' + String(ib).padStart(3, '0') + '° · ' +
+    bein.toString().replace('.', ',') + ' min · <b>' +
+    (rechts ? 'rechts' : 'links') + 'herum</b><br>' +
+    (name ? 'Einflug aus deiner Richtung: <b>' + name + '</b>' +
+            (nah ? '<br><span style="opacity:.85">Dicht an der Sektorgrenze – ICAO erlaubt hier ' +
+                   nah.arten.map((a) => HOLD_NAME[a]).join(' oder ') + '</span>' : '')
           : '<b>Einflugart offen</b> – ohne Steuerkurs nicht bestimmbar'),
     { permanent: true, direction: 'top', offset: [0, -8], className: 'hold-tip' }).openTooltip();
-  setStatus('Warteverfahren eingezeichnet. ' + (name
-    ? 'Einflug: ' + name + '.'
+  setStatus('Warteverfahren eingezeichnet, ' + (rechts ? 'rechts' : 'links') + 'herum. ' + (name
+    ? 'Du kommst aus dem ' + name + '-Sektor.' +
+      (nah ? ' Dicht an der Grenze – erlaubt sind hier ' +
+             nah.arten.map((a) => HOLD_NAME[a]).join(' oder ') + '.' : '')
     : 'Einflugart offen – dazu fehlt der Steuerkurs (GPS oder Simulation).')
+    + ' Die drei Felder im Umkreis von ' + HOLD_SEKTOR_KM +
+    ' km zeigen, welcher Einflug aus welcher Richtung gilt.'
     + ' Langer Druck darauf: ändern oder entfernen.');
 }
 
