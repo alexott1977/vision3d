@@ -792,6 +792,7 @@
         <label title="Veröffentlichte Instrumentenverfahren, soweit eingebaut. Zur Lagebeurteilung, nicht zur Navigation."><input id="flyIfr" type="checkbox"> IFR-Verfahren</label>
         <label><input id="flyPlaces" type="checkbox" checked> Orte &amp; Plätze</label>
         <label><input id="flyMap" type="checkbox"> Karte/Straßen (online)</label>
+        <label title="3°-Sinkflug zum letzten Streckenpunkt. Anflugprofil zur Planung – KEINE Gleitstrecke bei Motorausfall."><input id="flySink" type="checkbox"> 3°-Sinkflug</label>
         <label title="Mit GPS, Simulation und beim Abspielen: Name, Klasse und Frequenz des nächsten Luftraums"><input id="asWarnOn" type="checkbox"> Luftraumwarnung 2 min vorher</label>
         <label title="Position aus dem Microsoft Flight Simulator (MSFS 2024) über fs2ff. Beim Anhaken erscheint die Anleitung."><input id="flySim" type="checkbox"> Simulation (fs2ff-AHRS-Calc)</label>
         <label title="Wie Simulation (fs2ff-AHRS-Calc), aber Längs- und Querneigung werden unverändert übernommen statt bei Unsinn gerechnet. Nur sinnvoll, wenn der Simulator brauchbare Lagewerte liefert."><input id="flySimRoh" type="checkbox"> Simulation (fs2ff – AHRS Sim) ★</label>
@@ -6335,6 +6336,209 @@ function buildTrack(T, planKm) {
   v.trackKey = String(planKm);
 }
 
+/* ---------------------------------------------------------------------------
+   3-Grad-Sinkprofil zum letzten Streckenpunkt.
+   Das ist ein ANFLUGPROFIL zur Sinkflugplanung, keine Gleitstrecke bei
+   Motorausfall: 3 Grad entsprechen 1:19, eine C172 ohne Motor gleitet etwa 1:9.
+   Darum heisst der Haken "3-Grad-Sinkflug" und nirgends "Gleitwinkel".
+
+   Sinkrate nach der Faustformel des Nutzers: Groundspeed * 5,3. Gegenprobe:
+   tan(3 Grad) * 100 kt * 6076 / 60 = 531 ft/min, und 100 * 5,3 = 530. Passt.
+
+   Gibt null zurueck, sobald etwas Wesentliches fehlt. Ein halb geratenes
+   Sinkprofil waere schlimmer als gar keines.
+   --------------------------------------------------------------------------- */
+const SINK_GRAD = 3;
+const SINK_TAN = Math.tan((SINK_GRAD * Math.PI) / 180);
+const SINK_FPM_JE_KT = 5.3;
+const SINK_PROBEN = 60;          // hoechstens so viele Gelaendeabfragen ohne Wetterpaket
+
+function sinkAn() {
+  const c = document.getElementById('flySink');
+  return !!(c && c.checked);
+}
+
+/* Abstand des Pfades ueber dem Gelaende an einer Stelle, in Fuss. */
+function pfadFrei(sp, sKm, gelaendeM) {
+  return (sp.pfadM(sKm) - gelaendeM) * FT_PER_M;
+}
+
+function sinkProfil(sdRoh, samplesRoh, NRoh) {
+  if (!sinkAn() || !state.route) return null;
+  const samples = samplesRoh || state.route.samples;
+  if (!samples || !samples.length) return null;
+  const N = NRoh || samples.length;
+
+  // Zwei Gelaendequellen. Das Wetterpaket hat die Hoehe schon je Stuetzpunkt
+  // liegen - billig. Fehlt es, fragen wir das hochaufgeloeste Raster der
+  // 3D-Sicht; das sucht aber linear ueber die ganze Strecke, darum dort nur
+  // eine begrenzte Zahl Proben statt aller Stuetzpunkte.
+  const sd = sdRoh;
+  const ausPaket = !!(sd && sd.terrain && sd.terrain.length >= N);
+  const ga = view3d.groundAt;
+  if (!ausPaket && typeof ga !== 'function') return null;
+  const gelaendeM = (j) => (ausPaket ? sd.terrain[j] : ga(samples[j].lat, samples[j].lon) * 1000);
+
+  const zielM = gelaendeM(N - 1);
+  if (!Number.isFinite(zielM)) return null;
+  const gesamt = state.route.length;
+  const v = view3d;
+
+  // Hoehe: im Flug die echte, sonst die Plan-Hoehe
+  const gpsAlt = v.flight && state.gpsInfo && Number.isFinite(state.gpsInfo.alt);
+  const planFt = Number(el.alt.value);
+  const hoeheM = gpsAlt ? state.gpsInfo.alt
+                        : (Number.isFinite(planFt) && planFt >= 0 ? planFt / FT_PER_M : NaN);
+  if (!Number.isFinite(hoeheM)) return null;
+
+  const abbauM = hoeheM - zielM;
+  if (!(abbauM > 1)) return null;                       // schon auf Platzhoehe
+  const sinkKm = abbauM / SINK_TAN / 1000;
+  const sTod = gesamt - sinkKm;
+
+  const sJetzt = Number.isFinite(state.flyS) ? state.flyS
+               : (Number.isFinite(v.s) ? v.s : 0);
+
+  // Fahrt: im Flug ueber Grund (Wind steckt drin), sonst TAS (Wind NICHT drin).
+  // Die Quelle steht mit in der Anzeige, damit niemand eine Windkorrektur
+  // annimmt, die gar nicht stattgefunden hat.
+  const gsEcht = v.flight && state.pos && Number.isFinite(state.pos.speed) && state.pos.speed > 2;
+  const kt = gsEcht ? state.pos.speed * KT_PER_MS
+                    : Math.max(30, Number(el.tas.value) || 120);
+  const fpm = kt * SINK_FPM_JE_KT;
+
+  const pfadM = (sKm) => (sKm >= sTod ? zielM + (gesamt - sKm) * 1000 * SINK_TAN : hoeheM);
+
+  // Gelaende gegen den Pfad pruefen, nur im Sinkflugteil
+  const stoss = [];
+  let engst = Infinity, engstS = null;
+  let jVon = 0;
+  while (jVon < N && samples[jVon].s < sTod) jVon++;
+  const anz = N - jVon;
+  const schritt = ausPaket ? 1 : Math.max(1, Math.ceil(anz / SINK_PROBEN));
+  for (let j = jVon; j < N; j += schritt) {
+    const sK = samples[j].s;
+    const g = gelaendeM(j);
+    if (!Number.isFinite(g)) continue;
+    const frei = (pfadM(sK) - g) * FT_PER_M;
+    if (frei < engst) { engst = frei; engstS = sK; }
+    if (frei < 0) stoss.push({ s: sK, j, gM: g, lat: samples[j].lat, lon: samples[j].lon });
+  }
+
+  // Gelaendehoehe an einer Stelle - aus DERSELBEN Quelle wie die Konflikte oben.
+  // Sonst entscheidet die 3D-Sicht mit dem einen Raster und die Cross-Section
+  // mit dem anderen, und die beiden widersprechen sich darueber, wo ein Berg steht.
+  const gelaendeAt = (sKm) => gelaendeM(clamp(idxAt(sKm), 0, N - 1));
+
+  return {
+    zielM, gesamt, hoeheM, abbauM, sinkKm, sTod, sJetzt, kt, fpm, pfadM, gelaendeAt,
+    bisTod: sTod - sJetzt,
+    minuten: fpm > 0 ? (abbauM * FT_PER_M) / fpm : NaN,
+    gsEcht, gpsAlt, ausPaket, stoss,
+    engst: Number.isFinite(engst) ? engst : null, engstS,
+  };
+}
+
+/* Die Pathway-Kaesten in der 3D-Sicht, nach Art der Garmin-Darstellung: ein
+   Tunnel aus Rechtecken, durch den man hindurchfliegt. Liegt man drin, stimmt
+   der Sinkflug - ohne eine einzige Zahl zu lesen.
+   Wo das Gelaende im Pfad steht, kommt statt des Kastens ein rotes X auf
+   GELAENDEHOEHE: dort ist der Berg, nicht der Pfad. */
+function buildSink3d(T) {
+  const v = view3d;
+  disposeGroup(v.sinkGroup);
+  v.sinkGroup = null;
+  const sd = stepData(state.stepIdx);
+  const samples = state.route && state.route.samples;
+  if (!sd || !samples) return;
+  const sp = sinkProfil(sd, samples, sd.N);
+  if (!sp) return;
+
+  const g = new T.Group();
+  const matOk = new T.LineBasicMaterial({ color: 0xe25ac0, transparent: true, opacity: 0.9 });
+  const matRot = new T.LineBasicMaterial({ color: 0xec4647, transparent: true, opacity: 0.95 });
+
+  // Halbe Breite und Hoehe eines Kastens in Szeneneinheiten (km)
+  const HALB_B = 0.35, HALB_H = 0.2;
+  const KAESTEN = 14;
+
+  // Querrichtung an einer Stelle: senkrecht zur Strecke
+  const querAt = (sKm) => {
+    const d = 0.05;
+    const a = latLonAt(Math.max(0, sKm - d)), b = latLonAt(Math.min(sp.gesamt, sKm + d));
+    const pa = toXY(a.lat, a.lon), pb = toXY(b.lat, b.lon);
+    const dx = pb.x - pa.x, dz = pb.z - pa.z;
+    const L = Math.hypot(dx, dz) || 1;
+    return { x: -dz / L, z: dx / L };
+  };
+
+  for (let i = 0; i <= KAESTEN; i++) {
+    const sK = sp.sTod + (sp.sinkKm * i) / KAESTEN;
+    if (sK > sp.gesamt) break;
+    const ll = latLonAt(sK);
+    const p = toXY(ll.lat, ll.lon);
+    const q = querAt(sK);
+    const yM = sp.pfadM(sK);
+    const y = (yM / 1000) * V3_VEX;
+    const gM = sp.gelaendeAt(sK);
+    const frei = Number.isFinite(gM) ? yM - gM : 1;
+
+    if (frei < 0) {
+      // Rotes X auf Gelaendehoehe - dort steht der Berg im Weg
+      const gy = (gM / 1000) * V3_VEX, r = 0.3;
+      const kreuz = [
+        [-r, -r, r, r],
+        [-r, r, r, -r],
+      ];
+      for (const [ax, ay, bx, by] of kreuz) {
+        const geo = new T.BufferGeometry().setFromPoints([
+          new T.Vector3(p.x + q.x * ax, gy + ay, p.z + q.z * ax),
+          new T.Vector3(p.x + q.x * bx, gy + by, p.z + q.z * bx),
+        ]);
+        const l = new T.Line(geo, matRot);
+        l.renderOrder = 7;
+        g.add(l);
+      }
+      continue;
+    }
+
+    // Kasten als geschlossener Linienzug
+    const ecken = [
+      [-HALB_B, +HALB_H], [+HALB_B, +HALB_H], [+HALB_B, -HALB_H], [-HALB_B, -HALB_H], [-HALB_B, +HALB_H],
+    ].map(([a, b]) => new T.Vector3(p.x + q.x * a, y + b, p.z + q.z * a));
+    const line = new T.Line(new T.BufferGeometry().setFromPoints(ecken), matOk);
+    line.renderOrder = 6;
+    g.add(line);
+  }
+
+  // Die vier Laengskanten, damit es als Tunnel liest und nicht als Leiter
+  for (const [a, b] of [[-HALB_B, +HALB_H], [+HALB_B, +HALB_H], [+HALB_B, -HALB_H], [-HALB_B, -HALB_H]]) {
+    const pts = [];
+    for (let i = 0; i <= KAESTEN; i++) {
+      const sK = sp.sTod + (sp.sinkKm * i) / KAESTEN;
+      if (sK > sp.gesamt) break;
+      const ll = latLonAt(sK);
+      const p = toXY(ll.lat, ll.lon);
+      const q = querAt(sK);
+      pts.push(new T.Vector3(p.x + q.x * a, (sp.pfadM(sK) / 1000) * V3_VEX + b, p.z + q.z * a));
+    }
+    if (pts.length > 1) {
+      const l = new T.Line(new T.BufferGeometry().setFromPoints(pts), matOk);
+      l.renderOrder = 6;
+      g.add(l);
+    }
+  }
+
+  v.sinkGroup = g;
+  v.scene.add(g);
+}
+
+/* Gekapselter Aufruf: ein Fehler im Sinkprofil darf die 3D-Sicht nicht anhalten. */
+function buildSink3dSicher(T) {
+  try { buildSink3d(T); }
+  catch (e) { console.warn('3\u00b0-Sinkflug (3D) nicht gezeichnet:', e); }
+}
+
 let secRaf = 0;
 function scheduleSection() {
   if (!secRaf) secRaf = requestAnimationFrame(() => { secRaf = 0; drawSection({ fromFly: true }); });
@@ -6370,6 +6574,8 @@ function update3d(opts = {}) {
   const groundMax = v.groundMax;
   const planKm = Number.isFinite(planFt) && planFt >= 0 ? planFt / FT_PER_M / 1000 : groundMax + 0.5;
   if (v.trackKey !== String(planKm)) buildTrack(T, planKm);
+  // Sinkprofil jedes Mal neu: es haengt an Hoehe, Fahrt und Position, nicht nur an planKm
+  buildSink3dSicher(T);
   if (v.ovKey !== overlayKey()) rebuildOverlays(T);
   drawMark3d(T, planKm);
 
@@ -8349,6 +8555,78 @@ function drawSection(opts = {}) {
     state.planStats = { minAgl, s: samples[minIdx].s, planFt };
   } else {
     state.planStats = null;
+  }
+
+  // 3-Grad-Sinkprofil: waagerecht bis zum Sinkflugbeginn, dann der Pfad zur
+  // Platzhoehe. Rot, wo das Gelaende im Pfad steht.
+  const sp = sinkProfil(sd, samples, N);
+  state.sinkInfo = sp;
+  // Gekapselt: das Sinkprofil ist eine Zugabe. Die Cross-Section ist das
+  // Planungswerkzeug und darf nicht ausfallen, wenn hier etwas schiefgeht.
+  if (sp) try {
+    ctx.save();
+    const yJetzt = yOf(sp.hoeheM);
+    // Waagerechtes Stueck bis zum Sinkflugbeginn
+    if (sp.sTod > vA) {
+      ctx.strokeStyle = 'rgba(37,125,224,0.85)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(xOf(Math.max(vA, sp.sJetzt)), yJetzt);
+      ctx.lineTo(xOf(sp.sTod), yJetzt);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // Der Pfad selbst, Stueck fuer Stueck - so laesst sich jedes Stueck
+    // einfaerben, wo das Gelaende daruebersteht
+    const SCHRITT = Math.max(0.2, sp.sinkKm / 160);
+    ctx.lineWidth = 2.5;
+    for (let sK = sp.sTod; sK < sp.gesamt; sK += SCHRITT) {
+      const s2 = Math.min(sp.gesamt, sK + SCHRITT);
+      const jj = idxAt((sK + s2) / 2);
+      const gM = sd.terrain[jj];
+      const frei = Number.isFinite(gM) ? pfadFrei(sp, (sK + s2) / 2, gM) : 1;
+      ctx.strokeStyle = frei < 0 ? '#ec4647' : '#00b894';
+      ctx.beginPath();
+      ctx.moveTo(xOf(sK), yOf(sp.pfadM(sK)));
+      ctx.lineTo(xOf(s2), yOf(sp.pfadM(s2)));
+      ctx.stroke();
+    }
+    // Rotes X dort, wo das Gelaende im Pfad steht - auf der Hoehe des GELAENDES,
+    // nicht des Pfades: da ist der Berg.
+    for (const st of sp.stoss) {
+      const x = xOf(st.s), y = yOf(st.gM), r = 6;
+      ctx.strokeStyle = '#ec4647';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r);
+      ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
+      ctx.stroke();
+    }
+    // Sinkflugbeginn
+    if (sp.sTod >= vA && sp.sTod <= vA + len) {
+      const x = xOf(sp.sTod);
+      ctx.fillStyle = '#00b894';
+      ctx.beginPath(); ctx.arc(x, yJetzt, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,184,148,0.45)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath(); ctx.moveTo(x, yJetzt); ctx.lineTo(x, padT + H); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+    const bisNm = sp.bisTod * NM_PER_KM;
+    tag(ctx,
+      sp.bisTod > 0.05
+        ? `Sinkflug in ${fmtNum(bisNm)} NM · ${fmtInt(sp.fpm)} ft/min`
+        : `Sinkflug läuft · ${fmtInt(sp.fpm)} ft/min`,
+      `3,0° auf ${fmtInt(sp.zielM * FT_PER_M)} ft · ${sp.gsEcht ? 'GS' : 'TAS, ohne Wind'} ${fmtInt(sp.kt)} kt`
+        + (sp.stoss.length ? ' · Gelände im Pfad' : ''),
+      padL + 95, padT + 30, sp.stoss.length ? '#ec4647' : '#00b894');
+  } catch (e) {
+    ctx.restore();
+    state.sinkInfo = null;
+    console.warn('3\u00b0-Sinkflug nicht gezeichnet:', e);
   }
 
   // Wegpunkte mit Strecke und Flugzeit
@@ -12327,6 +12605,27 @@ function init() {
     localStorage.setItem('querschnitt.places', view3d.places ? '1' : '0');
     if (view3d.THREE) update3d();
   });
+  // 3-Grad-Sinkflug: Anflugprofil in Cross-Section und 3D-Sicht
+  const flySink = document.getElementById('flySink');
+  if (flySink) {
+    flySink.checked = localStorage.getItem('querschnitt.sink') === '1';
+    flySink.addEventListener('change', () => {
+      localStorage.setItem('querschnitt.sink', flySink.checked ? '1' : '0');
+      if (view3d.THREE) update3d();
+      scheduleSection();
+      if (flySink.checked) {
+        // state.sinkInfo erst nach dem Zeichnen lesen - vorher ist es der alte Stand
+        // und die Meldung behauptet "nichts zu zeigen", obwohl gleich etwas kommt.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          setStatus(state.sinkInfo
+            ? '3°-Sinkflug an: Anflugprofil zur Planung, KEINE Gleitstrecke bei Motorausfall.'
+              + (state.sinkInfo.stoss.length ? ' Achtung, Gelände steht im Pfad – rote Kreuze.' : '')
+            : '3°-Sinkflug an. Nichts zu zeigen: dazu braucht es eine Strecke, Geländedaten und eine Höhe über dem Zielplatz.');
+        }));
+      }
+    });
+  }
+
   // Flugwetter-Panel (METAR/TAF/SIGMET) auf- und zuklappen
   el.wxBrief.addEventListener('click', () => {
     if (el.wxOut.hidden) renderWx(); else el.wxOut.hidden = true;
