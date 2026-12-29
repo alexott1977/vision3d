@@ -8776,7 +8776,12 @@ async function holdFragen(lat, lon) {
   const v = Math.max(40, +d.querySelector('#h-v').value || 100);
   const rNm = v / (60 * Math.PI);            // Radius der Standardkurve
   const beinNm = (v / 60) * bein;            // Schenkellaenge aus Zeit und Fahrt
-  const art = holdEinflug(ib, kurs, rechts) || 'direkt';
+  // Ohne Steuerkurs gibt es KEINE Einflugart. Welcher Sektor gilt, haengt allein davon
+  // ab, aus welcher Richtung man kommt. Hier stand ein Rueckfall auf 'direkt' - damit
+  // erfand die Anzeige ein Verfahren, das falsch sein kann: Wer aus dem Teardrop-Sektor
+  // kommt und 'Direkt' liest, kurvt auf der falschen Seite in das Verfahren ein.
+  // Lieber nichts sagen als etwas Erfundenes.
+  const art = holdEinflug(ib, kurs, rechts);
 
   holdLoeschen();
   holdLayer = L.layerGroup().addTo(state.map);
@@ -8784,52 +8789,84 @@ async function holdFragen(lat, lon) {
   L.polygon(holdOval(lat, lon, ib, rechts, beinNm, rNm),
             { color: '#1e88e5', weight: 2.5, opacity: 0.75, fillColor: '#64b5f6', fillOpacity: 0.16 })
     .addTo(holdLayer);
-  const farbe = { direkt: '#2e7d32', teardrop: '#ef6c00', parallel: '#6a1b9a' }[art];
-  L.polyline(holdEinflugWeg(lat, lon, ib, rechts, beinNm, rNm, art),
-             { color: farbe, weight: 3, opacity: 0.7, dashArray: '7 5' }).addTo(holdLayer);
+  if (art) {
+    const farbe = { direkt: '#2e7d32', teardrop: '#ef6c00', parallel: '#6a1b9a' }[art];
+    L.polyline(holdEinflugWeg(lat, lon, ib, rechts, beinNm, rNm, art),
+               { color: farbe, weight: 3, opacity: 0.7, dashArray: '7 5' }).addTo(holdLayer);
+  }
   L.circleMarker([lat, lon], { radius: 5, color: '#0d47a1', weight: 2, opacity: 0.9,
                                fillColor: '#fff', fillOpacity: 0.85 }).addTo(holdLayer);
-  const name = { direkt: 'Direkt', teardrop: 'Teardrop', parallel: 'Parallel' }[art];
+  const name = art ? { direkt: 'Direkt', teardrop: 'Teardrop', parallel: 'Parallel' }[art] : null;
   L.marker([lat, lon], { opacity: 0 }).addTo(holdLayer).bindTooltip(
     'Warteverfahren · inbound ' + String(ib).padStart(3, '0') + '° · ' +
-    (rechts ? 'rechts' : 'links') + ' · ' + bein.toString().replace('.', ',') + ' min<br>Einflug: <b>' + name + '</b>' +
-    (Number.isFinite(kurs) ? '' : ' (ohne Steuerkurs angenommen)'),
+    (rechts ? 'rechts' : 'links') + ' · ' + bein.toString().replace('.', ',') + ' min<br>' +
+    (name ? 'Einflug: <b>' + name + '</b>'
+          : '<b>Einflugart offen</b> – ohne Steuerkurs nicht bestimmbar'),
     { permanent: true, direction: 'top', offset: [0, -8], className: 'hold-tip' }).openTooltip();
-  setStatus('Warteverfahren eingezeichnet. Einflug: ' + name + '. Langer Druck darauf: ändern oder entfernen.');
+  setStatus('Warteverfahren eingezeichnet. ' + (name
+    ? 'Einflug: ' + name + '.'
+    : 'Einflugart offen – dazu fehlt der Steuerkurs (GPS oder Simulation).')
+    + ' Langer Druck darauf: ändern oder entfernen.');
 }
 
 function holdLangdruck() {
   if (!state.map) return;
-  const start = (e) => {
-    clearTimeout(holdDruck);
-    const ll = e.latlng;
-    if (!ll) return;
-    // Ein wachsender Ring zeigt, dass der Druck gezaehlt wird - sonst haelt man
-    // fuenf Sekunden lang einen Finger auf etwas, das vielleicht gar nichts tut.
-    let r = 6;
-    holdRing = L.circleMarker(ll, { radius: r, color: '#1e88e5', weight: 2,
-                                    opacity: .8, fillOpacity: .08 }).addTo(state.map);
-    // setTimeout liefert im Browser eine Zahl, kein Objekt - die Kennung des
-    // Intervalls muss deshalb in einer eigenen Variablen stehen.
-    holdWachsen = setInterval(() => { r += 1.1; if (holdRing) holdRing.setRadius(r); }, 60);
-    holdDruck = setTimeout(() => {
-      clearInterval(holdWachsen); holdWachsen = null;
-      if (holdRing) { state.map.removeLayer(holdRing); holdRing = null; }
-      holdDruck = null;
-      holdFragen(ll.lat, ll.lng);
-    }, HOLD_DRUCK_MS);
-  };
+  const karte = state.map.getContainer();
+  // Zeigerereignisse statt Maus- und Leaflet-Ereignissen: Sie kommen von Maus,
+  // Finger und Stift gleichermassen. Die erste Fassung horchte auf das
+  // Kartenereignis 'mousedown' und auf 'touchstart'. Das erste kommt auf dem
+  // Handy beim Aufsetzen des Fingers nicht, das zweite feuert Leaflet ueberhaupt
+  // nicht als Kartenereignis - auf Tastbildschirmen tat der lange Druck nichts.
+  let zeiger = null, startXY = null;
+  // Ein Finger liegt nie still. Die erste Fassung brach schon bei 'dragstart' und
+  // 'movestart' ab, also beim kleinsten Wackeln; so kam der Druck nie zustande.
+  // Erst jenseits dieser Strecke gilt es als Schieben.
+  const WACKEL_PX = 16;
+
   const stopp = () => {
+    zeiger = null; startXY = null;
     if (holdWachsen) { clearInterval(holdWachsen); holdWachsen = null; }
     if (holdDruck) { clearTimeout(holdDruck); holdDruck = null; }
     if (holdRing) { state.map.removeLayer(holdRing); holdRing = null; }
   };
-  state.map.on('mousedown', start);
-  state.map.on('touchstart', start);
-  state.map.on('mouseup dragstart movestart zoomstart mouseout', stopp);
-  state.map.on('touchend touchcancel', stopp);
-  // Das eingebaute Kontextmenue beim langen Druck auf dem Handy stoert sonst
-  el.mapEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  karte.addEventListener('pointerdown', (e) => {
+    if (zeiger !== null) { stopp(); return; }        // zweiter Finger: Zoomen, nicht halten
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target && e.target.closest && e.target.closest('.leaflet-control')) return;
+    stopp();
+    let ll = null;
+    try { ll = state.map.mouseEventToLatLng(e); } catch (err) { return; }
+    if (!ll) return;
+    zeiger = e.pointerId;
+    startXY = { x: e.clientX, y: e.clientY };
+    let r = 6;
+    holdRing = L.circleMarker(ll, { radius: r, color: '#1e88e5', weight: 2,
+                                    opacity: .8, fillOpacity: .08 }).addTo(state.map);
+    holdWachsen = setInterval(() => { r += 1.1; if (holdRing) holdRing.setRadius(r); }, 60);
+    holdDruck = setTimeout(() => {
+      clearInterval(holdWachsen); holdWachsen = null;
+      if (holdRing) { state.map.removeLayer(holdRing); holdRing = null; }
+      holdDruck = null; zeiger = null; startXY = null;
+      holdFragen(ll.lat, ll.lng);
+    }, HOLD_DRUCK_MS);
+  }, { passive: true });
+
+  karte.addEventListener('pointermove', (e) => {
+    if (zeiger === null || e.pointerId !== zeiger || !startXY) return;
+    if (Math.hypot(e.clientX - startXY.x, e.clientY - startXY.y) > WACKEL_PX) stopp();
+  }, { passive: true });
+
+  for (const n of ['pointerup', 'pointercancel', 'pointerleave']) {
+    karte.addEventListener(n, (e) => {
+      if (zeiger === null || e.pointerId !== zeiger) return;
+      stopp();
+    }, { passive: true });
+  }
+  state.map.on('zoomstart', stopp);
+
+  // Das eingebaute Kontextmenue beim langen Druck stoert sonst
+  karte.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
 function initMap() {
@@ -10806,6 +10843,35 @@ function showSimHelp() {
   d.className = 'askbox simhelp';
   d.innerHTML = `
     <p><b>Simulation aus MSFS 2024 \u2013 so kommen die Daten her</b></p>
+    ${(() => {
+      // Die haeufigste Ursache dafuer, dass gar nichts ankommt - und von aussen nicht zu sehen:
+      // Die Lagedaten holt die Seite ueber eine einfache http-Verbindung von der Bruecke. Eine
+      // ueber https geladene Seite - alles von github.io - darf das nicht; der Browser blockt
+      // es ohne Rueckfrage und ohne Fehlermeldung an dieser Stelle. Nur localhost ist davon
+      // ausgenommen. Darum sagt der Hinweis gleich, ob diese Seite richtig geoeffnet ist.
+      const lokal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+      const blockt = location.protocol === 'https:' && !lokal;
+      const jetzt = location.host || '(Datei)';
+      const rahmen = blockt
+        ? 'background:#4a1111;border:1px solid #a33;'
+        : 'background:#12361b;border:1px solid #3a7;';
+      return `<div style="${rahmen}border-radius:8px;padding:10px 12px;margin:10px 0">
+        <b>Zuerst: Wie ist diese Seite ge\u00f6ffnet?</b><br>
+        Die Lagedaten kommen \u00fcber eine <b>einfache (http-)Verbindung</b> von der Br\u00fccke.
+        Eine \u00fcber <b>https</b> geladene Seite \u2013 also alles von <b>github.io</b> \u2013
+        darf eine solche Verbindung nicht aufbauen. Der Browser unterbindet sie <b>ohne
+        Meldung</b>, und die Simulation bleibt still, obwohl die Br\u00fccke Pakete z\u00e4hlt.
+        <br><br>
+        Die Seite muss deshalb <b>von der Br\u00fccke selbst</b> kommen:
+        <b>http://&lt;Adresse des Br\u00fccken-Rechners&gt;:49003</b>, zum Beispiel
+        <b>http://192.168.178.66:49003</b> \u2013 die <b>interne</b> Adresse des Rechners, auf
+        dem die Br\u00fccke l\u00e4uft, nicht die des Simulator-Rechners.
+        <br><br>
+        Diese Seite l\u00e4uft gerade auf <b>${jetzt}</b> \u2013 ${blockt
+          ? '<b>so kann es nicht gehen.</b> Die Br\u00fccke im Browser aufrufen und von dort aus arbeiten.'
+          : '<b>das passt.</b>'}
+      </div>`;
+    })()}
     <p><b>Wichtig:</b> Es muss <b>fs2ff in der Version 1.8.6</b> laufen. Fr\u00fchere Fassungen bleiben
       mitten im Flug stehen. Am besten die
       <b><a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6-100hz-instrument\" target=\"_blank\" rel=\"noopener\">Instrument-Fassung, die wir hier bereitstellen</a></b>
