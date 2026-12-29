@@ -8653,8 +8653,10 @@ function updateInfo(sd, eta) {
    legt man v/60 NM zurueck, und das ist der halbe Kreisumfang: r = v/(60*pi).
    Bei 100 kt sind das 0,53 NM, was zur Faustformel passt.
    --------------------------------------------------------------------------- */
-const HOLD_DRUCK_MS = 5000;          // so lange muss der Finger liegen bleiben
-let holdLayer = null, holdDruck = null, holdRing = null;
+const HOLD_DRUCK_MS = 2500;          // so lange muss der Finger liegen bleiben
+// Erst 5 s, auf Wunsch halbiert: fuenf Sekunden Fingerhalten sind im Cockpit zu lang.
+// Kurz genug darf es auch nicht werden, sonst oeffnet sich das Menue beim Verschieben.
+let holdLayer = null, holdDruck = null, holdRing = null, holdWachsen = null;
 
 function holdEinflug(inbound, kurs, rechts) {
   if (!Number.isFinite(kurs)) return null;
@@ -8807,16 +8809,19 @@ function holdLangdruck() {
     let r = 6;
     holdRing = L.circleMarker(ll, { radius: r, color: '#1e88e5', weight: 2,
                                     opacity: .8, fillOpacity: .08 }).addTo(state.map);
-    const wachsen = setInterval(() => { r += 1.1; if (holdRing) holdRing.setRadius(r); }, 120);
+    // setTimeout liefert im Browser eine Zahl, kein Objekt - die Kennung des
+    // Intervalls muss deshalb in einer eigenen Variablen stehen.
+    holdWachsen = setInterval(() => { r += 1.1; if (holdRing) holdRing.setRadius(r); }, 60);
     holdDruck = setTimeout(() => {
-      clearInterval(wachsen);
+      clearInterval(holdWachsen); holdWachsen = null;
       if (holdRing) { state.map.removeLayer(holdRing); holdRing = null; }
+      holdDruck = null;
       holdFragen(ll.lat, ll.lng);
     }, HOLD_DRUCK_MS);
-    holdDruck.__w = wachsen;
   };
   const stopp = () => {
-    if (holdDruck) { clearInterval(holdDruck.__w); clearTimeout(holdDruck); holdDruck = null; }
+    if (holdWachsen) { clearInterval(holdWachsen); holdWachsen = null; }
+    if (holdDruck) { clearTimeout(holdDruck); holdDruck = null; }
     if (holdRing) { state.map.removeLayer(holdRing); holdRing = null; }
   };
   state.map.on('mousedown', start);
