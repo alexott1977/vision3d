@@ -1319,6 +1319,21 @@ const TERR = {
   // Hochgebirge bis 61 m Gipfelhoehe - deshalb 70 m zugesagt. Zum Abschaetzen von Ausweich-
   // raum taugt das, fuer Mindestflughoehen nicht.
   sehr:   { z: 10, pool: 2, low: 70, step: 100, half: 50000, feld: 'Felder von 100 m' },
+  // Zwei weite Stufen, die immer beide zur Wahl stehen. Sie halten den Korridor von
+  // 80 km (40 km je Seite) auch auf langen Strecken. Die anderen Stufen machen den
+  // Streifen schmaler, wenn das Raster nicht mehr in den Arbeitsspeicher passt - auf
+  // EDMG-Hvar (768 km) schrumpft 'hoch' dadurch auf 6,5 km je Seite. Diese beiden
+  // machen stattdessen die FELDER groeber und lassen die Breite stehen; terrAnpassen()
+  // sucht dafuer die feinste Rasterweite, die noch passt.
+  // Das kostet weniger Genauigkeit, als es klingt: je Feld wird die GROESSTE Hoehe aus
+  // pool x pool Bildpunkten genommen (siehe decodeHiresTile). Ein Gipfel verschwindet
+  // durch groebere Felder also nicht, er wird nur breiter dargestellt. Wie weit ein
+  // Gipfel unter den Tisch fallen kann, haengt allein an der Kartenstufe - deshalb
+  // tragen die beiden dieselben gemessenen low-Werte wie 'niedrig' (z11) und 'hoch' (z13).
+  // pool, step und feld setzt terrAnpassen() je Strecke; die Werte hier sind nur der
+  // Ausgangspunkt fuer kurze Strecken.
+  weit:     { z: 11, pool: 2, low: 40, step: 50, half: 40000, breit: true, feld: 'Felder von 50 m' },
+  weitHoch: { z: 13, pool: 8, low: 25, step: 50, half: 40000, breit: true, feld: 'Felder von 50 m' },
 };
 const HIRES_TILE_PX = 512;
 // So viele Felder passen noch in den Arbeitsspeicher (Float32, also rund 64 MB). Bei 10 m und
@@ -1326,7 +1341,37 @@ const HIRES_TILE_PX = 512;
 // gröber, damit die Genauigkeit unter dem Flugweg erhalten bleibt. Gemessen am 27.12.2026:
 // 246 km mit 8 km je Seite wären 150 MB gewesen - daran sind Telefone gescheitert.
 const HIRES_MAX_FELDER = 16e6;
+
+// Rasterweiten, die fuer die weiten Stufen versucht werden - von fein nach grob.
+const TERR_LEITER = [25, 50, 100, 200, 400];
+// Setzt pool, step und feld der weiten Stufen auf die feinste Weite, die fuer die
+// aktuelle Strecke noch in den Arbeitsspeicher passt. Muss laufen, bevor irgendwer
+// step, pool oder terrHalf dieser Stufen liest.
+function terrAnpassen() {
+  const r = state.route;
+  if (!r || !r.samples || !r.samples.length) return;
+  const m = r.samples[Math.floor(r.samples.length / 2)];
+  const lat = Number.isFinite(m && m.lat) ? m.lat : 48;
+  for (const q of ['weit', 'weitHoch']) {
+    const d = TERR[q];
+    // Bildpunktgroesse am Boden auf der Breite der Streckenmitte
+    const pxM = (40075017 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, d.z) / HIRES_TILE_PX;
+    let step = TERR_LEITER[TERR_LEITER.length - 1];
+    for (const sw of TERR_LEITER) {
+      const nA = Math.floor((r.length * 1000) / sw) + 1, nX = Math.floor((2 * d.half) / sw) + 1;
+      if (nA * nX <= HIRES_MAX_FELDER) { step = sw; break; }
+    }
+    // pool muss 512 glatt teilen, also eine Zweierpotenz sein. Das Feld darf nicht
+    // kleiner werden als der Probenabstand, sonst faellt ein Grat zwischen zwei Proben.
+    let pool = 1;
+    while (pool < HIRES_TILE_PX && pool * pxM < step) pool *= 2;
+    d.step = step; d.pool = pool;
+    d.feld = `Felder von ${Math.round(pool * pxM)} m`;
+  }
+}
+
 function terrHalf(q) {
+  if (TERR[q] && TERR[q].breit) terrAnpassen();
   const t = TERR[q];
   if (!state.route) return t.half;
   const nA = Math.floor(state.route.length * 1000 / t.step) + 1;
@@ -1349,6 +1394,7 @@ let HIRES = null; // {sig, z, nA, nX, data: Float32Array}, Zeile = Strecke (s), 
 const hiresTileCache = new Map(); // Kachel-Schlüssel -> Höhen (Float32Array), begrenzt auf 40 Kacheln
 
 function routeSig(route, q) {
+  terrAnpassen();          // dieselbe Falle wie in hiresDims: erst setzen, dann lesen
   const a = route.samples[0], b = route.samples[route.samples.length - 1], t = TERR[q];
   return [a.lat.toFixed(5), a.lon.toFixed(5), b.lat.toFixed(5), b.lon.toFixed(5), route.length.toFixed(2),
     `z${t.z}`, `p${t.pool}/${t.poolFein || 0}/${t.fein || 0}`, `s${t.step}`, `h${terrHalf(q)}`].join('|');
@@ -1376,6 +1422,7 @@ function tileXY(lat, lon, z) {
   return { x, y, fx: xf - x, fy: yf - y };
 }
 function hiresDims(q) {
+  terrAnpassen();          // erst die Weite der weiten Stufen setzen, dann lesen
   const t = TERR[q];
   return { nA: Math.floor(state.route.length * 1000 / t.step) + 1, nX: Math.floor(2 * terrHalf(q) / t.step) + 1 };
 }
@@ -1572,6 +1619,7 @@ async function buildHires(ask = false) {
   try { await buildHiresNow(ask); } finally { terrBusy = false; showTerr(); }
 }
 async function buildHiresNow(ask) {
+  terrAnpassen();          // Raster der weiten Stufen auf diese Strecke einstellen
   const total = state.route.length, route = state.route;
   // 1. Kacheln je Stufe. Jede Stufe hat ihre eigene Streifenbreite und Rasterweite, deshalb je eine
   //    eigene Runde: extra deckt nur den schmalen Korridor ab und braucht damit weit weniger Kacheln.
@@ -1589,7 +1637,8 @@ async function buildHiresNow(ask) {
     return [...set];
   };
   const lists = { extra: kacheln('extra'), hoch: kacheln('hoch'), mittel: kacheln('mittel'),
-                  niedrig: kacheln('niedrig'), sehr: kacheln('sehr') };
+                  niedrig: kacheln('niedrig'), sehr: kacheln('sehr'),
+                  weit: kacheln('weit'), weitHoch: kacheln('weitHoch') };
   const stored = await kvKeys().catch(() => new Set());
   const open = {}, mb = {};
   for (const n in lists) { open[n] = lists[n].filter((k) => !stored.has(tileDbKey(TERR[n].z, k))); mb[n] = open[n].length * tileMB(TERR[n].z); }
@@ -1599,7 +1648,7 @@ async function buildHiresNow(ask) {
   // Vorher gab es nur "Nicht jetzt": das galt einmal, und unter HIRES_ASK_MB
   // wurde ohne Nachfrage geladen. Genommen wird die Stufe, von der am meisten
   // schon auf dem Geraet liegt; geholt wird nichts.
-  const stufen = ['extra', 'hoch', 'mittel', 'niedrig', 'sehr'];
+  const stufen = ['extra', 'hoch', 'mittel', 'niedrig', 'sehr', 'weitHoch', 'weit'];
   const besteGespeicherte = () => stufen
     .map((n) => ({ n, a: lists[n].length ? 1 - open[n].length / lists[n].length : 0 }))
     .sort((x, y) => y.a - x.a)[0];
@@ -1628,12 +1677,15 @@ async function buildHiresNow(ask) {
     const net = navigator.connection || {}, first = pref || (net.type === 'cellular' || net.saveData ? 'mittel' : 'hoch');
     q = await askChoice(`Genaueres Gelände für diese Strecke laden? Jetzt gilt: ${hiresValid() ? HIRES.q : 'grob'}. Geladenes bleibt auf dem Gerät.
 • Von oben nach unten wird der Streifen breiter und die Gipfelhöhe ungenauer. Die Genauigkeit hängt allein an der Kartenstufe; die Breite kauft Ausweichraum, keine Schärfe.
+• Die oberen fünf Stufen werden auf langen Strecken von selbst schmaler, damit das Raster in den Arbeitsspeicher passt – unten steht jeweils die Breite, die für DIESE Strecke übrig bleibt. Die beiden „80 km breit“ halten die Breite und machen stattdessen die Felder gröber.
 • Die Angabe „Gipfel auf x m genau“ ist gemessen: an 28 Zufallsflächen im Hochgebirge gegen die feinste verfügbare Stufe, mit Reserve nach oben.`, [
       { value: 'extra', label: 'Extra fein', hint: `${size('extra')}. Felder von 20 m, 15 km links und rechts. Gipfel auf ${TERR.extra.low} m genau — überall, nicht nur im Kern`, primary: first === 'extra' },
       { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', geht auch unterwegs' : ''}. Felder von 25 m, ${halbKm('hoch')} km links und rechts. Gipfel auf ${TERR.hoch.low} m genau — gleiche Schärfe wie „Extra fein“ auf der Strecke, dafür viel weiter zur Seite`, primary: first === 'hoch' },
       { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Felder von 50 m, ${halbKm('mittel')} km links und rechts. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' },
       { value: 'niedrig', label: 'Niedrig, dafür weit', hint: `${size('niedrig')}. Felder von 50 m, ${halbKm('niedrig')} km links und rechts. Gipfel nur auf ${TERR.niedrig.low} m genau`, primary: first === 'niedrig' },
       { value: 'sehr', label: 'Sehr niedrig, am weitesten', hint: `${size('sehr')}. Felder von 100 m, ${halbKm('sehr')} km links und rechts. Gipfel nur auf ${TERR.sehr.low} m genau — zum Abschätzen von Ausweichraum, nicht für Mindestflughöhen`, primary: first === 'sehr' },
+      { value: 'weitHoch', label: '80 km breit, genaue Gipfel', hint: `${size('weitHoch')}. ${TERR.weitHoch.feld}, ${halbKm('weitHoch')} km links und rechts – auch auf langen Strecken. Gipfel auf ${TERR.weitHoch.low} m genau`, primary: first === 'weitHoch' },
+      { value: 'weit', label: '80 km breit, wenig Volumen', hint: `${size('weit')}. ${TERR.weit.feld}, ${halbKm('weit')} km links und rechts – auch auf langen Strecken. Gipfel nur auf ${TERR.weit.low} m genau`, primary: first === 'weit' },
       { value: 'nichts', label: 'Nichts nachladen', hint: 'Nur was schon auf dem Gerät liegt. Gilt dauerhaft, bis du hier etwas anderes wählst – auch kleine Mengen werden dann nicht mehr ungefragt geholt. Schont das mobile Volumen.' }], 'Nicht jetzt');
     if (!q) { if (!hiresValid()) setStatus('Genaueres Gelände nicht geladen. Es gilt das normale Höhenmodell.'); return; }
     localStorage.setItem('querschnitt.gelaende', q);
