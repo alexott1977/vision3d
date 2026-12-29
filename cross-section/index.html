@@ -1262,7 +1262,13 @@ const TERR = {
   // auf 15 m genau statt draussen auf 25 m.
   extra:  { z: 14, pool: 8, poolFein: 4, fein: 15000, low: 15, step: 20, half: 15000,
             feld: 'Felder von 20 m aus Daten von 13 m' },
-  hoch:   { z: 14, pool: 8, low: 25, step: 25, half: 15000, feld: 'Felder von 25 m' },
+  // 'hoch' lud bis v3.9 exakt dieselben Kacheln wie 'extra' (beide Stufe 14) und zeigte Gipfel
+  // nur auf 25 statt 15 m genau: dieselben Daten fuer ein schlechteres Bild. Jetzt Stufe 13.
+  // Gemessen an 8 Kacheln in den Alpen: z13 ist je Kachel 1,03-mal so gross wie z14, es sind
+  // aber nur ein Viertel so viele - macht 26 % der Datenmenge. Die Felder bleiben 25 m gross
+  // (Bildpunkte sind doppelt so breit, dafuer pool 4 statt 8). Die Quelle ist dadurch selbst
+  // schon verschliffen, darum 30 m statt 25 m zugesagt: lieber zu vorsichtig als zu schoen.
+  hoch:   { z: 13, pool: 4, low: 30, step: 25, half: 15000, feld: 'Felder von 25 m' },
   mittel: { z: 12, pool: 2, low: 40, step: 25, half: 15000, feld: 'Felder von 25 m' },
   // Weit statt genau: 40 km zu jeder Seite. Moeglich wird das durch die groebere Stufe 11 -
   // eine Kachel deckt dort viermal die Flaeche einer Zwoelfer ab, darum kostet der fast
@@ -1546,7 +1552,7 @@ async function buildHiresNow(ask) {
 • Die ersten drei Stufen decken 15 km zu jeder Seite ab und unterscheiden sich darin, wie genau einzelne Gipfel getroffen werden.
 • „Niedrig“ tauscht das um: 40 km zu jeder Seite, dafür Gipfel nur auf 60 m genau – gut, um Ausweichwege und Gelände abseits der Strecke zu sehen.`, [
       { value: 'extra', label: 'Extra fein', hint: `${size('extra')}. Felder von 20 m, 15 km links und rechts. Gipfel auf ${TERR.extra.low} m genau — überall, nicht nur im Kern`, primary: first === 'extra' },
-      { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', für WLAN' : ''}. Felder von 25 m, 15 km links und rechts. Gipfel auf ${TERR.hoch.low} m genau`, primary: first === 'hoch' },
+      { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', geht auch unterwegs' : ''}. Felder von 25 m, 15 km links und rechts. Gipfel auf ${TERR.hoch.low} m genau — rund ein Viertel der Daten von „Extra fein“`, primary: first === 'hoch' },
       { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Felder von 25 m, 15 km. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' },
       { value: 'niedrig', label: 'Niedrig, dafür weit', hint: `${size('niedrig')}. Felder von 50 m, ${TERR.niedrig.half / 1000} km links und rechts. Gipfel nur auf ${TERR.niedrig.low} m genau`, primary: first === 'niedrig' }], 'Nicht jetzt');
     if (!q) { if (!hiresValid()) setStatus('Genaueres Gelände nicht geladen. Es gilt das normale Höhenmodell.'); return; }
@@ -2922,10 +2928,14 @@ function saveRouteFile({ title, EXT, desc, xml, share, then, note = '' }) {
 function renderChips() {
   el.chips.innerHTML = '';
   const rl = document.getElementById('routeLine');
-  rl.innerHTML = state.route ? `<b>${state.route.waypoints.map((w) => escHtml(w.code)).join(' → ')}</b> <button type="button" class="linkbtn">${routeLocked() ? 'Zur Karte' : 'Route ändern'}</button> <button type="button" class="terrbtn" id="terrBtn"></button>` : '';
+  // Bei gesperrter Route stand hier ein "Zur Karte"-Knopf. Die Karte ist eine Schaltflaeche
+  // weiter oben ohnehin erreichbar, der Link war doppelt. Nur "Route ändern" bleibt.
+  const kAend = state.route && !routeLocked();
+  rl.innerHTML = state.route ? `<b>${state.route.waypoints.map((w) => escHtml(w.code)).join(' → ')}</b>${kAend ? ' <button type="button" class="linkbtn" id="routeAend">Route ändern</button>' : ''} <button type="button" class="terrbtn" id="terrBtn"></button>` : '';
   if (state.route) {
-    rl.children[1].addEventListener('click', () => setActiveView('map'));
-    rl.children[2].addEventListener('click', () => buildHires(true).catch((e) => setStatus(`Gelände: ${errText(e)}`, true)));
+    const bA = document.getElementById('routeAend');
+    if (bA) bA.addEventListener('click', () => setActiveView('map'));
+    document.getElementById('terrBtn').addEventListener('click', () => buildHires(true).catch((e) => setStatus(`Gelände: ${errText(e)}`, true)));
     showTerr();
   }
   legsSoon();
@@ -8629,6 +8639,194 @@ function updateInfo(sd, eta) {
 }
 
 /* ---------- Karte ---------- */
+/* ---------------------------------------------------------------------------
+   Warteverfahren auf der Karte: langer Druck auf einen Punkt, dann Abfrage,
+   dann wird das Oval samt Einflugweg eingezeichnet.
+
+   Einflugart nach ICAO. Mit d = (Steuerkurs - Inbound) mod 360 gilt beim
+   Rechtsverfahren: 290..110 direkt (180 Grad), 110..180 Teardrop (70 Grad),
+   180..290 parallel (110 Grad). Probe: Steuerkurs gleich Inbound ergibt d = 0,
+   also direkt - man fliegt ja ohnehin schon auf dem Einflugkurs. Beim
+   Linksverfahren spiegelt sich alles, darum dort d = (Inbound - Steuerkurs).
+
+   Kurvenradius: Standardkurve 3 Grad/s, also 180 Grad in 60 s. In dieser Zeit
+   legt man v/60 NM zurueck, und das ist der halbe Kreisumfang: r = v/(60*pi).
+   Bei 100 kt sind das 0,53 NM, was zur Faustformel passt.
+   --------------------------------------------------------------------------- */
+const HOLD_DRUCK_MS = 5000;          // so lange muss der Finger liegen bleiben
+let holdLayer = null, holdDruck = null, holdRing = null;
+
+function holdEinflug(inbound, kurs, rechts) {
+  if (!Number.isFinite(kurs)) return null;
+  const d = (((rechts ? kurs - inbound : inbound - kurs) % 360) + 360) % 360;
+  if (d >= 110 && d < 180) return 'teardrop';
+  if (d >= 180 && d < 290) return 'parallel';
+  return 'direkt';
+}
+
+/* Punkt in NM vom Bezug aus: x nach Osten, y nach Norden */
+function holdVersatz(lat, lon, xNm, yNm) {
+  const gLat = yNm / 60, gLon = xNm / (60 * Math.cos(lat * Math.PI / 180));
+  return [lat + gLat, lon + gLon];
+}
+
+/* Das Oval: Einflugschenkel endet am Fix, dahinter zwei Halbkreise. */
+function holdOval(lat, lon, inbound, rechts, beinNm, rNm) {
+  const D = Math.PI / 180, ib = inbound * D;
+  // Einheitsvektor in Flugrichtung des Einflugschenkels (zum Fix hin)
+  const ux = Math.sin(ib), uy = Math.cos(ib);
+  // Halteseite: rechts vom Einflugkurs beim Rechtsverfahren
+  const sx = rechts ? uy : -uy, sy = rechts ? -ux : ux;
+  const P = (a, b) => holdVersatz(lat, lon, a, b);
+  const pts = [];
+  pts.push(P(-ux * beinNm, -uy * beinNm));               // Anfang Einflugschenkel
+  pts.push(P(0, 0));                                     // Fix
+  for (let i = 1; i <= 18; i++) {                        // erste Kehre, 180 Grad
+    const t = (i / 18) * Math.PI;
+    const cx = sx * rNm, cy = sy * rNm;                  // Kreismittelpunkt
+    const dx = -sx * Math.cos(t) + ux * Math.sin(t);
+    const dy = -sy * Math.cos(t) + uy * Math.sin(t);
+    pts.push(P(cx + dx * rNm, cy + dy * rNm));
+  }
+  pts.push(P(sx * 2 * rNm - ux * beinNm, sy * 2 * rNm - uy * beinNm));   // Gegenanflug
+  for (let i = 1; i <= 18; i++) {                        // zweite Kehre
+    const t = (i / 18) * Math.PI;
+    const cx = sx * rNm - ux * beinNm, cy = sy * rNm - uy * beinNm;
+    const dx = sx * Math.cos(t) - ux * Math.sin(t);
+    const dy = sy * Math.cos(t) - uy * Math.sin(t);
+    pts.push(P(cx + dx * rNm, cy + dy * rNm));
+  }
+  return pts;
+}
+
+/* Der Einflugweg vom Fix aus, je nach Art. Bewusst schematisch: er zeigt die
+   Form, nicht eine auf die Sekunde geflogene Bahn. */
+function holdEinflugWeg(lat, lon, inbound, rechts, beinNm, rNm, art) {
+  const D = Math.PI / 180, ib = inbound * D;
+  const ux = Math.sin(ib), uy = Math.cos(ib);
+  const sx = rechts ? uy : -uy, sy = rechts ? -ux : ux;
+  const P = (a, b) => holdVersatz(lat, lon, a, b);
+  if (art === 'parallel') {
+    // Ueber den Fix, auf Gegenkurs auf der Nichthalteseite, dann zurueck zum Fix
+    return [P(0, 0),
+            P(-ux * beinNm - sx * rNm * 0.6, -uy * beinNm - sy * rNm * 0.6),
+            P(sx * rNm * 0.8, sy * rNm * 0.8),
+            P(0, 0)];
+  }
+  if (art === 'teardrop') {
+    // 30 Grad zur Halteseite abgesetzt hinaus, dann zurueck auf den Einflugkurs
+    const a = (inbound + 180 + (rechts ? -30 : 30)) * D;
+    const vx = Math.sin(a), vy = Math.cos(a);
+    return [P(0, 0), P(vx * beinNm, vy * beinNm), P(0, 0)];
+  }
+  // direkt: am Fix gleich in die Kehre
+  return [P(0, 0), P(sx * 2 * rNm, sy * 2 * rNm)];
+}
+
+function holdLoeschen() {
+  if (holdLayer) { state.map.removeLayer(holdLayer); holdLayer = null; }
+}
+
+async function holdFragen(lat, lon) {
+  // Steuerkurs aus Simulation oder GPS, falls vorhanden
+  let kurs = null;
+  if (state.sim && Number.isFinite(state.sim.heading)) kurs = state.sim.heading;
+  else if (state.tilt && Number.isFinite(state.tilt.heading)) kurs = state.tilt.heading;
+  else if (state.gpsInfo && Number.isFinite(state.gpsInfo.track)) kurs = state.gpsInfo.track;
+
+  const d = document.createElement('dialog');
+  d.className = 'ask';
+  d.innerHTML =
+    '<form method="dialog" style="min-width:min(92vw,340px)">' +
+    '<h3 style="margin:0 0 4px;font-size:16px">Warteverfahren einzeichnen</h3>' +
+    '<p style="margin:0 0 12px;font-size:12.5px;opacity:.75">' +
+      lat.toFixed(4) + ' / ' + lon.toFixed(4) +
+      (Number.isFinite(kurs) ? ' · dein Steuerkurs ' + Math.round(kurs) + '°' : ' · kein Steuerkurs bekannt') +
+    '</p>' +
+    '<label style="display:block;font-size:13px;margin-bottom:8px">Einflugkurs (inbound)' +
+      '<input id="h-ib" type="number" min="1" max="360" value="' +
+      (Number.isFinite(kurs) ? Math.round(kurs) : 360) + '" style="width:100%;margin-top:3px"></label>' +
+    '<label style="display:block;font-size:13px;margin-bottom:8px">Kurven' +
+      '<select id="h-ri" style="width:100%;margin-top:3px">' +
+      '<option value="1">rechts (Standard)</option><option value="0">links</option></select></label>' +
+    '<label style="display:block;font-size:13px;margin-bottom:8px">Schenkel' +
+      '<select id="h-be" style="width:100%;margin-top:3px">' +
+      '<option value="1">1 Minute</option><option value="1.5">1,5 Minuten (über FL140)</option>' +
+      '</select></label>' +
+    '<label style="display:block;font-size:13px;margin-bottom:14px">Geschwindigkeit (TAS, kt)' +
+      '<input id="h-v" type="number" min="60" max="300" value="100" style="width:100%;margin-top:3px"></label>' +
+    '<menu style="display:flex;gap:8px;justify-content:flex-end;margin:0;padding:0">' +
+      '<button value="" class="sec">Abbrechen</button>' +
+      '<button value="loesch" class="sec">Entfernen</button>' +
+      '<button value="ok" class="pri">Einzeichnen</button>' +
+    '</menu></form>';
+  document.body.appendChild(d);
+  const weg = () => { d.remove(); };
+  d.addEventListener('close', weg);
+  d.showModal();
+  await new Promise((ok) => d.addEventListener('close', ok, { once: true }));
+  if (d.returnValue === 'loesch') { holdLoeschen(); return; }
+  if (d.returnValue !== 'ok') return;
+
+  const ib = ((+d.querySelector('#h-ib').value % 360) + 360) % 360 || 360;
+  const rechts = d.querySelector('#h-ri').value === '1';
+  const bein = +d.querySelector('#h-be').value;
+  const v = Math.max(40, +d.querySelector('#h-v').value || 100);
+  const rNm = v / (60 * Math.PI);            // Radius der Standardkurve
+  const beinNm = (v / 60) * bein;            // Schenkellaenge aus Zeit und Fahrt
+  const art = holdEinflug(ib, kurs, rechts) || 'direkt';
+
+  holdLoeschen();
+  holdLayer = L.layerGroup().addTo(state.map);
+  // Durchsichtig, damit die Karte darunter lesbar bleibt - ausdruecklicher Wunsch.
+  L.polygon(holdOval(lat, lon, ib, rechts, beinNm, rNm),
+            { color: '#1e88e5', weight: 2.5, opacity: 0.75, fillColor: '#64b5f6', fillOpacity: 0.16 })
+    .addTo(holdLayer);
+  const farbe = { direkt: '#2e7d32', teardrop: '#ef6c00', parallel: '#6a1b9a' }[art];
+  L.polyline(holdEinflugWeg(lat, lon, ib, rechts, beinNm, rNm, art),
+             { color: farbe, weight: 3, opacity: 0.7, dashArray: '7 5' }).addTo(holdLayer);
+  L.circleMarker([lat, lon], { radius: 5, color: '#0d47a1', weight: 2, opacity: 0.9,
+                               fillColor: '#fff', fillOpacity: 0.85 }).addTo(holdLayer);
+  const name = { direkt: 'Direkt', teardrop: 'Teardrop', parallel: 'Parallel' }[art];
+  L.marker([lat, lon], { opacity: 0 }).addTo(holdLayer).bindTooltip(
+    'Warteverfahren · inbound ' + String(ib).padStart(3, '0') + '° · ' +
+    (rechts ? 'rechts' : 'links') + ' · ' + bein.toString().replace('.', ',') + ' min<br>Einflug: <b>' + name + '</b>' +
+    (Number.isFinite(kurs) ? '' : ' (ohne Steuerkurs angenommen)'),
+    { permanent: true, direction: 'top', offset: [0, -8], className: 'hold-tip' }).openTooltip();
+  setStatus('Warteverfahren eingezeichnet. Einflug: ' + name + '. Langer Druck darauf: ändern oder entfernen.');
+}
+
+function holdLangdruck() {
+  if (!state.map) return;
+  const start = (e) => {
+    clearTimeout(holdDruck);
+    const ll = e.latlng;
+    if (!ll) return;
+    // Ein wachsender Ring zeigt, dass der Druck gezaehlt wird - sonst haelt man
+    // fuenf Sekunden lang einen Finger auf etwas, das vielleicht gar nichts tut.
+    let r = 6;
+    holdRing = L.circleMarker(ll, { radius: r, color: '#1e88e5', weight: 2,
+                                    opacity: .8, fillOpacity: .08 }).addTo(state.map);
+    const wachsen = setInterval(() => { r += 1.1; if (holdRing) holdRing.setRadius(r); }, 120);
+    holdDruck = setTimeout(() => {
+      clearInterval(wachsen);
+      if (holdRing) { state.map.removeLayer(holdRing); holdRing = null; }
+      holdFragen(ll.lat, ll.lng);
+    }, HOLD_DRUCK_MS);
+    holdDruck.__w = wachsen;
+  };
+  const stopp = () => {
+    if (holdDruck) { clearInterval(holdDruck.__w); clearTimeout(holdDruck); holdDruck = null; }
+    if (holdRing) { state.map.removeLayer(holdRing); holdRing = null; }
+  };
+  state.map.on('mousedown', start);
+  state.map.on('touchstart', start);
+  state.map.on('mouseup dragstart movestart zoomstart mouseout', stopp);
+  state.map.on('touchend touchcancel', stopp);
+  // Das eingebaute Kontextmenue beim langen Druck auf dem Handy stoert sonst
+  el.mapEl.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
 function initMap() {
   if (typeof L === 'undefined') {
     el.mapEl.classList.add('nomap');
@@ -8637,7 +8835,9 @@ function initMap() {
   }
   // Ein Finger wackelt beim Tippen ein paar Pixel. Leaflet hält schon 3 für Verschieben und verschluckt den Tipp.
   if (COARSE) L.Draggable.mergeOptions({ clickTolerance: 12 });
+
   state.map = L.map(el.mapEl, { zoomControl: true, attributionControl: true }).setView([47.9, 10.7], 8);
+  holdLangdruck();
   try { const v = JSON.parse(localStorage.getItem('querschnitt.mapView')); if (v) state.map.setView([v[0], v[1]], v[2]); } catch (e) { /* kein brauchbarer Ausschnitt gemerkt */ }
   el.mapEl.addEventListener('wheel', (e) => {
     if (e.ctrlKey || e.metaKey || el.mapEl.classList.contains('fsview')) return;
