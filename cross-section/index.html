@@ -793,6 +793,7 @@
         <label><input id="flyPlaces" type="checkbox" checked> Orte &amp; Plätze</label>
         <label><input id="flyMap" type="checkbox"> Karte/Straßen (online)</label>
         <label title="3°-Sinkflug zum letzten Streckenpunkt. Anflugprofil zur Planung – KEINE Gleitstrecke bei Motorausfall."><input id="flySink" type="checkbox"> 3°-Sinkflug</label>
+        <label id="flySinkTorL" title="Zeigt den Sinkflug im Flug nur, wenn dein Kurs grob auf einer Landerichtung der Zielbahn liegt und der Platz voraus liegt. Bei der Planung am Boden wirkt die Sperre nicht."><input id="flySinkTor" type="checkbox" checked> ↳ nur auf Anflugkurs</label>
         <label title="Mit GPS, Simulation und beim Abspielen: Name, Klasse und Frequenz des nächsten Luftraums"><input id="asWarnOn" type="checkbox"> Luftraumwarnung 2 min vorher</label>
         <label title="Position aus dem Microsoft Flight Simulator (MSFS 2024) über fs2ff. Beim Anhaken erscheint die Anleitung."><input id="flySim" type="checkbox"> Simulation (fs2ff-AHRS-Calc)</label>
         <label title="Wie Simulation (fs2ff-AHRS-Calc), aber Längs- und Querneigung werden unverändert übernommen statt bei Unsinn gerechnet. Nur sinnvoll, wenn der Simulator brauchbare Lagewerte liefert."><input id="flySimRoh" type="checkbox"> Simulation (fs2ff – AHRS Sim) ★</label>
@@ -6353,6 +6354,125 @@ const SINK_TAN = Math.tan((SINK_GRAD * Math.PI) / 180);
 const SINK_FPM_JE_KT = 5.3;
 const SINK_PROBEN = 60;          // hoechstens so viele Gelaendeabfragen ohne Wetterpaket
 
+/* --- Ist der Sinkflug ueberhaupt gemeint? ------------------------------------
+   Ein Anflugprofil gehoert nur aufs Bild, wenn man auch anfliegt. Steht man am
+   Boden, kreist man oder fliegt man weg, ist es Bildmuell und im schlimmsten
+   Fall irrefuehrend.
+
+   Zwei Bedingungen, beide noetig:
+     1. Der eigene Kurs liegt grob auf einer Landerichtung der Zielbahn.
+        Die Bahndaten aus open flightmaps nennen den rechtweisenden Kurs; eine
+        Bahn hat zwei Landerichtungen, also wird gegen beide geprueft.
+     2. Der Platz liegt voraus, nicht hinten. Sonst wuerde die Anzeige auch beim
+        Abflug in Bahnrichtung erscheinen.
+
+   Ohne Bahndaten bleibt die Peilung zum Ziel als Ersatz - gruendlicher geht es
+   nicht, und das steht dann auch so in der Anzeige.
+   Ohne eigenen Kurs (Planung am Boden) wird nicht gesperrt: dort ist das Profil
+   ja gerade das Planungswerkzeug. */
+const SINK_AUSR_GRAD = 30;      // so weit darf der Kurs von der Bahnrichtung ab
+const SINK_VORAUS_GRAD = 60;    // so weit darf der Platz seitlich voraus liegen
+
+function sinkTorAn() {
+  const c = document.getElementById('flySinkTor');
+  return !c || c.checked;        // fehlt der Haken, gilt die Sperre
+}
+
+/* Kleinster Winkel zwischen zwei Richtungen, 0 bis 180. */
+function winkelAb(a, b) {
+  const d = Math.abs(((((a - b) % 360) + 360) % 360));
+  return d > 180 ? 360 - d : d;
+}
+
+/* Der eigene Kurs ueber Grund, oder null wenn keiner bekannt ist. */
+function sinkKurs() {
+  const v = view3d;
+  if (state.sim && state.sim.on && Number.isFinite(state.sim.heading)) return state.sim.heading;
+  if (v.flight && state.pos && Number.isFinite(state.pos.heading)
+      && Number.isFinite(state.pos.speed) && state.pos.speed > 2) return state.pos.heading;
+  return null;
+}
+
+/* Prueft die Ausrichtung auf das Streckenende. Gibt immer einen Befund zurueck,
+   damit die Anzeige sagen kann, WARUM nichts zu sehen ist. */
+function sinkAusrichtung(zielLat, zielLon) {
+  const kurs = sinkKurs();
+  if (kurs === null) return { ok: true, grund: 'kein Kurs bekannt', art: 'planung' };
+  if (!sinkTorAn()) return { ok: true, grund: 'Sperre aus', art: 'aus' };
+
+  // Liegt der Platz voraus?
+  const zu = bearingDeg(state.pos ? state.pos.lat : zielLat,
+                        state.pos ? state.pos.lon : zielLon, zielLat, zielLon);
+  const abVoraus = Number.isFinite(zu) ? winkelAb(kurs, zu) : 0;
+  const voraus = abVoraus <= SINK_VORAUS_GRAD;
+
+  // Welche Landerichtung passt am besten?
+  const code = state.route && state.route.codes ? state.route.codes[state.route.codes.length - 1] : '';
+  const bahnen = /^[A-Z]{4}$/.test(code || '') ? bahnenVonPlatz(code) : [];
+  let beste = null;
+  for (const b of bahnen) {
+    for (const richt of [b.kurs, (b.kurs + 180) % 360]) {
+      const ab = winkelAb(kurs, richt);
+      if (!beste || ab < beste.ab) beste = { ab, richt, bahn: b };
+    }
+  }
+
+  if (beste) {
+    const ausgerichtet = beste.ab <= SINK_AUSR_GRAD;
+    return {
+      ok: ausgerichtet && voraus,
+      art: 'bahn', ab: beste.ab, abVoraus, voraus,
+      kennung: beste.bahn.kennung, genau: beste.bahn.genau,
+      richt: Math.round(beste.richt),
+      grund: !voraus ? 'Platz liegt nicht voraus'
+           : !ausgerichtet ? 'nicht auf Anflugkurs'
+           : 'auf Anflugkurs',
+    };
+  }
+
+  // Keine Bahndaten: nur die Peilung zum Platz
+  return {
+    ok: voraus, art: 'peilung', abVoraus, voraus,
+    grund: voraus ? 'Kurs grob zum Platz' : 'Platz liegt nicht voraus',
+  };
+}
+
+/* Was in der Statuszeile steht. Nennt den Grund, wenn nichts zu sehen ist -
+   sonst sucht man den Fehler bei sich. */
+function sinkMeldung() {
+  let sp = null;
+  try {
+    const sm = state.route && state.route.samples;
+    if (sm && sm.length) sp = sinkProfil(stepData(state.stepIdx), sm, sm.length);
+  } catch (e) { sp = null; }
+  if (!sp) sp = state.sinkInfo;
+  if (!sp) {
+    return '3°-Sinkflug an. Nichts zu zeigen: dazu braucht es eine Strecke, '
+         + 'Geländedaten und eine Höhe über dem Zielplatz.';
+  }
+  const a = sp.ausr;
+  if (!sp.sichtbar) {
+    // Den Grund nennen, der wirklich sperrt. Steht der Platz hinten, ist der
+    // Abstand zur Bahnrichtung belanglos - er kann sogar 0 sein, wenn man in
+    // Bahnrichtung wegfliegt, und das liest sich dann wie ein Widerspruch.
+    const warum = !a.voraus
+      ? 'der Platz liegt nicht voraus (' + Math.round(a.abVoraus) + '° ab vom Kurs)'
+      : a.art === 'bahn'
+        ? 'du bist nicht auf Anflugkurs – Bahn ' + (a.kennung || '?') + ' liegt auf '
+          + String(a.richt).padStart(3, '0') + '°, dein Kurs ' + Math.round(a.ab) + '° daneben'
+        : a.grund;
+    return 'Sinkflug ausgeblendet: ' + warum
+         + '. Haken „nur auf Anflugkurs“ abschalten, um ihn trotzdem zu sehen.';
+  }
+  let wo = '';
+  if (a.art === 'bahn') wo = ' Auf Anflugkurs Bahn ' + (a.kennung || '?')
+                           + (a.genau ? '' : ' (Richtung genähert)') + '.';
+  else if (a.art === 'peilung') wo = ' Kurs grob zum Platz; keine Bahndaten, '
+                                   + 'darum nicht gegen die Landerichtung geprüft.';
+  return '3°-Sinkflug: Anflugprofil zur Planung, KEINE Gleitstrecke bei Motorausfall.'
+       + wo + (sp.stoss.length ? ' Achtung, Gelände steht im Pfad – rote Kreuze.' : '');
+}
+
 function sinkAn() {
   const c = document.getElementById('flySink');
   return !!(c && c.checked);
@@ -6430,7 +6550,13 @@ function sinkProfil(sdRoh, samplesRoh, NRoh) {
   // mit dem anderen, und die beiden widersprechen sich darueber, wo ein Berg steht.
   const gelaendeAt = (sKm) => gelaendeM(clamp(idxAt(sKm), 0, N - 1));
 
+  // Fliege ich den Platz ueberhaupt an? Der Befund kommt mit heraus, auch wenn
+  // er nein sagt: dann kann die Anzeige den Grund nennen, statt stumm zu bleiben.
+  const letzt = samples[N - 1];
+  const ausr = sinkAusrichtung(letzt.lat, letzt.lon);
+
   return {
+    ausr, sichtbar: ausr.ok,
     zielM, gesamt, hoeheM, abbauM, sinkKm, sTod, sJetzt, kt, fpm, pfadM, gelaendeAt,
     bisTod: sTod - sJetzt,
     minuten: fpm > 0 ? (abbauM * FT_PER_M) / fpm : NaN,
@@ -6452,7 +6578,8 @@ function buildSink3d(T) {
   const samples = state.route && state.route.samples;
   if (!sd || !samples) return;
   const sp = sinkProfil(sd, samples, sd.N);
-  if (!sp) return;
+  state.sinkInfo = sp;        // damit die Statuszeile auch ohne Cross-Section stimmt
+  if (!sp || !sp.sichtbar) return;
 
   const g = new T.Group();
   const matOk = new T.LineBasicMaterial({ color: 0xe25ac0, transparent: true, opacity: 0.9 });
@@ -8563,7 +8690,7 @@ function drawSection(opts = {}) {
   state.sinkInfo = sp;
   // Gekapselt: das Sinkprofil ist eine Zugabe. Die Cross-Section ist das
   // Planungswerkzeug und darf nicht ausfallen, wenn hier etwas schiefgeht.
-  if (sp) try {
+  if (sp && sp.sichtbar) try {
     ctx.save();
     const yJetzt = yOf(sp.hoeheM);
     // Waagerechtes Stueck bis zum Sinkflugbeginn
@@ -12614,15 +12741,31 @@ function init() {
       if (view3d.THREE) update3d();
       scheduleSection();
       if (flySink.checked) {
+        holeBahnen();          // fuer die Pruefung auf Anflugkurs
         // state.sinkInfo erst nach dem Zeichnen lesen - vorher ist es der alte Stand
         // und die Meldung behauptet "nichts zu zeigen", obwohl gleich etwas kommt.
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          setStatus(state.sinkInfo
-            ? '3°-Sinkflug an: Anflugprofil zur Planung, KEINE Gleitstrecke bei Motorausfall.'
-              + (state.sinkInfo.stoss.length ? ' Achtung, Gelände steht im Pfad – rote Kreuze.' : '')
-            : '3°-Sinkflug an. Nichts zu zeigen: dazu braucht es eine Strecke, Geländedaten und eine Höhe über dem Zielplatz.');
-        }));
+        requestAnimationFrame(() => requestAnimationFrame(() => setStatus(sinkMeldung())));
       }
+    });
+  }
+  // Die Sperre selbst an- und abschaltbar: bei der Planung will man das Profil
+  // sehen, ohne auf Kurs zu sein.
+  const flySinkTor = document.getElementById('flySinkTor');
+  if (flySinkTor) {
+    flySinkTor.checked = localStorage.getItem('querschnitt.sinkTor') !== '0';
+    const nachTor = () => {
+      const an = !!(flySink && flySink.checked);
+      const l = document.getElementById('flySinkTorL');
+      if (l) l.style.opacity = an ? '' : '.45';
+      flySinkTor.disabled = !an;
+    };
+    nachTor();
+    if (flySink) flySink.addEventListener('change', nachTor);
+    flySinkTor.addEventListener('change', () => {
+      localStorage.setItem('querschnitt.sinkTor', flySinkTor.checked ? '1' : '0');
+      if (view3d.THREE) update3d();
+      scheduleSection();
+      requestAnimationFrame(() => requestAnimationFrame(() => setStatus(sinkMeldung())));
     });
   }
 
