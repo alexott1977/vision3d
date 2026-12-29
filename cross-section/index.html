@@ -1231,8 +1231,15 @@ function terrainAt(lat, lon) {
    Streifen 15 km links und rechts der Strecke, Felder von 25 m. Je Feld gilt der höchste Bildpunkt, sonst fehlen Grate
    und Gipfel, die zwischen zwei Punkten liegen. Geladen wird beim Klick auf „Wetter" oder über „Gelände: …" in der
    Kopfzeile, gespeichert in IndexedDB (Kacheln: tiles.mapterhorn.com).
-   hoch: Zoom 14, 3 m je Bildpunkt. mittel: Zoom 12, 13 m je Bildpunkt, ein Dreizehntel der Datenmenge.
-   Gemessen in fünf Alpen- und Vorlandgebieten gegen Zoom 14: Gipfel höchstens 24 m (hoch) und 37 m (mittel) zu niedrig.
+   Streifenbreite und Stufe je Stufe: extra 30 km / z14, hoch 45 km / z13, mittel 60 km / z12,
+   niedrig 100 km / z11, sehr 100 km / z10.
+
+   Am 29.12.2026 an 28 Zufallsflächen im Hochgebirge (1806–3171 m) gemessen, jeweils über
+   derselben Fläche gegen Zoom 15. Größter Gipfelverlust: z14 5 m, z13 10 m, z12 15 m,
+   z11 28 m, z10 61 m — Median 0 / 1 / 4 / 8 / 14 m. Dazu liegt Zoom 15 selbst bis etwa
+   9 m unter amtlichen Gipfelhöhen. Die zugesagten low-Werte halten darauf Reserve.
+   Frühere Angaben (hoch 24 m, mittel 37 m) stammten aus fünf von Hand gewählten Gebieten
+   und waren zu pessimistisch.
 
    extra: dieselben Kacheln wie hoch, nur feiner ausgewertet — 4 statt 8 Bildpunkte je Feld, also Felder von
    rund 13 m, abgetastet alle 10 m. Das kostet keinen einzigen Download mehr, wohl aber das Sechsfache an
@@ -1262,18 +1269,31 @@ const TERR = {
   // auf 15 m genau statt draussen auf 25 m.
   extra:  { z: 14, pool: 8, poolFein: 4, fein: 15000, low: 15, step: 20, half: 15000,
             feld: 'Felder von 20 m aus Daten von 13 m' },
+  // Die low-Werte der folgenden Stufen sind am 29.12.2026 gemessen, nicht geschaetzt: an
+  // 28 Zufallsflaechen im Hochgebirge (1806-3171 m) wurde ueber jeweils derselben Flaeche
+  // verglichen, wie viel Gipfelhoehe eine Stufe gegenueber Zoom 15 verliert. Groesster
+  // Verlust: z14 5 m, z13 10 m, z12 15 m, z11 28 m, z10 61 m. Dazu liegt Zoom 15 selbst bis
+  // etwa 9 m unter amtlichen Gipfelhoehen. Die Zusagen unten halten darauf Reserve.
+  // ACHTUNG: low wird nirgends gerechnet - es steht nur im Hinweistext. Eine kleinere Zahl
+  // macht die Daten nicht genauer, sie verschaerft nur ein Versprechen ohne Deckung.
+  //
   // 'hoch' lud bis v3.9 exakt dieselben Kacheln wie 'extra' (beide Stufe 14) und zeigte Gipfel
-  // nur auf 25 statt 15 m genau: dieselben Daten fuer ein schlechteres Bild. Jetzt Stufe 13.
-  // Gemessen an 8 Kacheln in den Alpen: z13 ist je Kachel 1,03-mal so gross wie z14, es sind
-  // aber nur ein Viertel so viele - macht 26 % der Datenmenge. Die Felder bleiben 25 m gross
-  // (Bildpunkte sind doppelt so breit, dafuer pool 4 statt 8). Die Quelle ist dadurch selbst
-  // schon verschliffen, darum 30 m statt 25 m zugesagt: lieber zu vorsichtig als zu schoen.
-  hoch:   { z: 13, pool: 4, low: 30, step: 25, half: 15000, feld: 'Felder von 25 m' },
-  mittel: { z: 12, pool: 2, low: 40, step: 25, half: 15000, feld: 'Felder von 25 m' },
-  // Weit statt genau: 40 km zu jeder Seite. Moeglich wird das durch die groebere Stufe 11 -
-  // eine Kachel deckt dort viermal die Flaeche einer Zwoelfer ab, darum kostet der fast
-  // dreimal so breite Streifen weniger Kacheln als 'mittel' und nicht mehr.
-  niedrig: { z: 11, pool: 2, low: 60, step: 50, half: 40000, feld: 'Felder von 50 m' },
+  // nur auf 25 statt 15 m genau: dieselben Daten fuer ein schlechteres Bild. Seit v4.0 Stufe 13.
+  // Der Korridor ist jetzt 45 statt 30 km breit - das kauft Ausweichraum, keine Genauigkeit:
+  // die haengt allein am Zoom. 864 Kacheln auf LSZX-LIPB (191 km), rund 100 MB.
+  hoch:   { z: 13, pool: 4, low: 25, step: 25, half: 22500, feld: 'Felder von 25 m' },
+  // 'mittel' hatte pool 2 bei step 25: Felder von 26 m. Mit dem jetzt breiteren Streifen
+  // waere das Raster zu fein fuer den Arbeitsspeicher geworden. Mit step 50 muss pool 4
+  // sein, sonst waeren die Felder (26 m) kleiner als der Abstand der Proben (50 m) - dann
+  // faellt jedes zweite Feld unter den Tisch und ein Gipfel dazwischen bliebe unbemerkt.
+  mittel: { z: 12, pool: 4, low: 30, step: 50, half: 30000, feld: 'Felder von 50 m' },
+  // Weit statt genau: 50 km zu jeder Seite. Moeglich wird das durch die groebere Stufe 11 -
+  // eine Kachel deckt dort viermal die Flaeche einer Zwoelfer ab.
+  niedrig: { z: 11, pool: 2, low: 40, step: 50, half: 50000, feld: 'Felder von 50 m' },
+  // Ueberblicksstufe fuer lange Fluege: 100 km breit fuer rund 6 MB. Stufe 10 verliert im
+  // Hochgebirge bis 61 m Gipfelhoehe - deshalb 70 m zugesagt. Zum Abschaetzen von Ausweich-
+  // raum taugt das, fuer Mindestflughoehen nicht.
+  sehr:   { z: 10, pool: 2, low: 70, step: 100, half: 50000, feld: 'Felder von 100 m' },
 };
 const HIRES_TILE_PX = 512;
 // So viele Felder passen noch in den Arbeitsspeicher (Float32, also rund 64 MB). Bei 10 m und
@@ -1289,10 +1309,16 @@ function terrHalf(q) {
   const passt = Math.floor((maxX - 1) / 2) * t.step;
   return Math.max(t.step * 40, Math.min(t.half, passt));   // nie schmaler als 400 m bei 10 m Raster
 }
-function halbKm(q) { return Math.round(terrHalf(q) / 100) / 10; }
+function halbKm(q) { return String(Math.round(terrHalf(q) / 100) / 10).replace('.', ','); }
 // Speicherschlüssel je Kachel: mit Zoom, damit alte Kacheln anderer Stufen nicht gelesen werden
 function tileDbKey(z, key) { return `hires${z}:${key}`; }
-const HIRES_TILE_MB = 0.11, HIRES_ASK_MB = 5; // gemessen auf EDMG–LIPB: im Mittel 115 KB je Kachel, in beiden Stufen gleich
+// Mittlere Kachelgroesse je Kartenstufe in MB, am 29.12.2026 an acht Alpenpunkten je Stufe
+// gemessen (z10 139,6 kB · z11 101,3 · z12 114,2 · z13 118,5 · z14 115,0 · z15 114,6).
+// Vorher stand hier eine pauschale 0,11 MB fuer alle Stufen; fuer z10 war das ein Viertel
+// zu niedrig, und die angezeigte Datenmenge stimmte dort nicht.
+const HIRES_TILE_MB_Z = { 10: 0.136, 11: 0.099, 12: 0.112, 13: 0.116, 14: 0.112, 15: 0.112 };
+const HIRES_TILE_MB = 0.11, HIRES_ASK_MB = 5;
+const tileMB = (z) => HIRES_TILE_MB_Z[z] || HIRES_TILE_MB;
 const HIRES_TILE_URL = 'https://tiles.mapterhorn.com';
 let HIRES = null; // {sig, z, nA, nX, data: Float32Array}, Zeile = Strecke (s), Spalte = Querversatz
 const hiresTileCache = new Map(); // Kachel-Schlüssel -> Höhen (Float32Array), begrenzt auf 40 Kacheln
@@ -1537,10 +1563,11 @@ async function buildHiresNow(ask) {
     }
     return [...set];
   };
-  const lists = { extra: kacheln('extra'), hoch: kacheln('hoch'), mittel: kacheln('mittel'), niedrig: kacheln('niedrig') };
+  const lists = { extra: kacheln('extra'), hoch: kacheln('hoch'), mittel: kacheln('mittel'),
+                  niedrig: kacheln('niedrig'), sehr: kacheln('sehr') };
   const stored = await kvKeys().catch(() => new Set());
   const open = {}, mb = {};
-  for (const n in lists) { open[n] = lists[n].filter((k) => !stored.has(tileDbKey(TERR[n].z, k))); mb[n] = open[n].length * HIRES_TILE_MB; }
+  for (const n in lists) { open[n] = lists[n].filter((k) => !stored.has(tileDbKey(TERR[n].z, k))); mb[n] = open[n].length * tileMB(TERR[n].z); }
   const pref = localStorage.getItem('querschnitt.gelaende');
   // Kacheln ohne Daten werden nie gespeichert; wegen weniger davon nicht bei jedem Neuladen fragen
   let q = mb.hoch < HIRES_ASK_MB ? (pref && mb[pref] < HIRES_ASK_MB ? pref : 'hoch')
@@ -1549,20 +1576,21 @@ async function buildHiresNow(ask) {
     const size = (n) => (!open[n].length ? 'schon gespeichert' : `rund ${fmtInt(mb[n] < 1 ? 1 : mb[n] < 100 ? Math.round(mb[n]) : Math.round(mb[n] / 10) * 10)} MB`);
     const net = navigator.connection || {}, first = pref || (net.type === 'cellular' || net.saveData ? 'mittel' : 'hoch');
     q = await askChoice(`Genaueres Gelände für diese Strecke laden? Jetzt gilt: ${hiresValid() ? HIRES.q : 'grob'}. Geladenes bleibt auf dem Gerät.
-• Die ersten drei Stufen decken 15 km zu jeder Seite ab und unterscheiden sich darin, wie genau einzelne Gipfel getroffen werden.
-• „Niedrig“ tauscht das um: 40 km zu jeder Seite, dafür Gipfel nur auf 60 m genau – gut, um Ausweichwege und Gelände abseits der Strecke zu sehen.`, [
+• Von oben nach unten wird der Streifen breiter und die Gipfelhöhe ungenauer. Die Genauigkeit hängt allein an der Kartenstufe; die Breite kauft Ausweichraum, keine Schärfe.
+• Die Angabe „Gipfel auf x m genau“ ist gemessen: an 28 Zufallsflächen im Hochgebirge gegen die feinste verfügbare Stufe, mit Reserve nach oben.`, [
       { value: 'extra', label: 'Extra fein', hint: `${size('extra')}. Felder von 20 m, 15 km links und rechts. Gipfel auf ${TERR.extra.low} m genau — überall, nicht nur im Kern`, primary: first === 'extra' },
-      { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', geht auch unterwegs' : ''}. Felder von 25 m, 15 km links und rechts. Gipfel auf ${TERR.hoch.low} m genau — rund ein Viertel der Daten von „Extra fein“`, primary: first === 'hoch' },
-      { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Felder von 25 m, 15 km. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' },
-      { value: 'niedrig', label: 'Niedrig, dafür weit', hint: `${size('niedrig')}. Felder von 50 m, ${TERR.niedrig.half / 1000} km links und rechts. Gipfel nur auf ${TERR.niedrig.low} m genau`, primary: first === 'niedrig' }], 'Nicht jetzt');
+      { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', geht auch unterwegs' : ''}. Felder von 25 m, ${halbKm('hoch')} km links und rechts. Gipfel auf ${TERR.hoch.low} m genau — gleiche Schärfe wie „Extra fein“ auf der Strecke, dafür viel weiter zur Seite`, primary: first === 'hoch' },
+      { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Felder von 50 m, ${halbKm('mittel')} km links und rechts. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' },
+      { value: 'niedrig', label: 'Niedrig, dafür weit', hint: `${size('niedrig')}. Felder von 50 m, ${halbKm('niedrig')} km links und rechts. Gipfel nur auf ${TERR.niedrig.low} m genau`, primary: first === 'niedrig' },
+      { value: 'sehr', label: 'Sehr niedrig, am weitesten', hint: `${size('sehr')}. Felder von 100 m, ${halbKm('sehr')} km links und rechts. Gipfel nur auf ${TERR.sehr.low} m genau — zum Abschätzen von Ausweichraum, nicht für Mindestflughöhen`, primary: first === 'sehr' }], 'Nicht jetzt');
     if (!q) { if (!hiresValid()) setStatus('Genaueres Gelände nicht geladen. Es gilt das normale Höhenmodell.'); return; }
     localStorage.setItem('querschnitt.gelaende', q);
   }
   const { z, pool, step } = TERR[q], half = terrHalf(q), list = open[q], sig = routeSig(route, q);
   const { nA, nX } = hiresDims(q);
   if (list.length) {
-    const ctl = loadAbort = new AbortController(), all = list.length * HIRES_TILE_MB;
-    const show = (n) => loadBar(`Gelände laden (${q}): ${Math.floor((100 * n) / list.length)} % (${fmtNum(n * HIRES_TILE_MB, 0)} von rund ${fmtNum(Math.max(1, all), 0)} MB)`, (100 * n) / list.length);
+    const ctl = loadAbort = new AbortController(), je = tileMB(z), all = list.length * je;
+    const show = (n) => loadBar(`Gelände laden (${q}): ${Math.floor((100 * n) / list.length)} % (${fmtNum(n * je, 0)} von rund ${fmtNum(Math.max(1, all), 0)} MB)`, (100 * n) / list.length);
     let next = 0, done = 0;
     show(0);
     try {
