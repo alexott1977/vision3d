@@ -173,6 +173,13 @@
     .v3lab.rp.frei { color: #e2e2e2; font-weight: 600; }
     /* Die Blase am Haltefix: ohne Begrenzung lief sie auf dem Handy links und
        rechts aus der Karte heraus und war dort nicht mehr lesbar. */
+    /* Die Sinkflug-Haken wirken auf Querschnitt UND 3D-Sicht. Vorher sassen sie
+       in der Leiste der 3D-Sicht - man musste also dorthin wechseln, um etwas
+       umzustellen, das den Querschnitt verändert. Jetzt stehen sie ausserhalb
+       der Ansichten und erscheinen in beiden, aber nicht auf der Karte. */
+    #sinkBar { display: none; }
+    body[data-view="xs"] #sinkBar, body[data-view="3d"] #sinkBar { display: flex; }
+    .sinkbar { gap: 14px; padding: 2px 10px 6px; flex-wrap: wrap; }
     .leaflet-tooltip.hold-tip { width: max-content; max-width: min(78vw, 270px);
       white-space: normal; line-height: 1.35; font-size: 12px; }
 
@@ -702,6 +709,10 @@
 </div>
 <div id="status" role="status" title="Antippen zeigt den ganzen Text">Starte …</div>
 
+<div id="sinkBar" class="checks sinkbar">
+  <label title="3°-Sinkflug zum letzten Streckenpunkt. Anflugprofil zur Planung – KEINE Gleitstrecke bei Motorausfall."><input id="flySink" type="checkbox"> 3°-Sinkflug</label>
+  <label id="flySinkTorL" title="Zeigt den Sinkflug im Flug nur, wenn dein Kurs grob auf einer Landerichtung der Zielbahn liegt und der Platz voraus liegt. Bei der Planung am Boden wirkt die Sperre nicht."><input id="flySinkTor" type="checkbox" checked> ↳ nur auf Anflugkurs</label>
+</div>
 <div id="viewMap" class="qview">
 <div id="drawRow">
   <button id="drawBtn" type="button" title="Beginnt von vorn. Mit „Abbruch“ kommt die alte Route zurück."><i>✚ </i>Neu<small>Route</small></button>
@@ -792,8 +803,6 @@
         <label title="Veröffentlichte Instrumentenverfahren, soweit eingebaut. Zur Lagebeurteilung, nicht zur Navigation."><input id="flyIfr" type="checkbox"> IFR-Verfahren</label>
         <label><input id="flyPlaces" type="checkbox" checked> Orte &amp; Plätze</label>
         <label><input id="flyMap" type="checkbox"> Karte/Straßen (online)</label>
-        <label title="3°-Sinkflug zum letzten Streckenpunkt. Anflugprofil zur Planung – KEINE Gleitstrecke bei Motorausfall."><input id="flySink" type="checkbox"> 3°-Sinkflug</label>
-        <label id="flySinkTorL" title="Zeigt den Sinkflug im Flug nur, wenn dein Kurs grob auf einer Landerichtung der Zielbahn liegt und der Platz voraus liegt. Bei der Planung am Boden wirkt die Sperre nicht."><input id="flySinkTor" type="checkbox" checked> ↳ nur auf Anflugkurs</label>
         <label title="Mit GPS, Simulation und beim Abspielen: Name, Klasse und Frequenz des nächsten Luftraums"><input id="asWarnOn" type="checkbox"> Luftraumwarnung 2 min vorher</label>
         <label title="Position aus dem Microsoft Flight Simulator (MSFS 2024) über fs2ff. Beim Anhaken erscheint die Anleitung."><input id="flySim" type="checkbox"> Simulation (fs2ff-AHRS-Calc)</label>
         <label title="Wie Simulation (fs2ff-AHRS-Calc), aber Längs- und Querneigung werden unverändert übernommen statt bei Unsinn gerechnet. Nur sinnvoll, wenn der Simulator brauchbare Lagewerte liefert."><input id="flySimRoh" type="checkbox"> Simulation (fs2ff – AHRS Sim) ★</label>
@@ -1585,10 +1594,36 @@ async function buildHiresNow(ask) {
   const open = {}, mb = {};
   for (const n in lists) { open[n] = lists[n].filter((k) => !stored.has(tileDbKey(TERR[n].z, k))); mb[n] = open[n].length * tileMB(TERR[n].z); }
   const pref = localStorage.getItem('querschnitt.gelaende');
+
+  // Dauerhafte Wahl "nichts nachladen" - zum Schonen des mobilen Volumens.
+  // Vorher gab es nur "Nicht jetzt": das galt einmal, und unter HIRES_ASK_MB
+  // wurde ohne Nachfrage geladen. Genommen wird die Stufe, von der am meisten
+  // schon auf dem Geraet liegt; geholt wird nichts.
+  const stufen = ['extra', 'hoch', 'mittel', 'niedrig', 'sehr'];
+  const besteGespeicherte = () => stufen
+    .map((n) => ({ n, a: lists[n].length ? 1 - open[n].length / lists[n].length : 0 }))
+    .sort((x, y) => y.a - x.a)[0];
+
   // Kacheln ohne Daten werden nie gespeichert; wegen weniger davon nicht bei jedem Neuladen fragen
   let q = mb.hoch < HIRES_ASK_MB ? (pref && mb[pref] < HIRES_ASK_MB ? pref : 'hoch')
     : pref && mb[pref] < HIRES_ASK_MB ? pref : null;
-  if (ask || !q) {
+  let nichtsLaden = false;
+  if (pref === 'nichts') {
+    if (ask) { q = null; }               // ausdruecklich gefragt: wieder zur Wahl stellen
+    else {
+      const b = besteGespeicherte();
+      if (!b || b.a <= 0) {
+        setStatus('Gelände: „Nichts nachladen“ ist eingestellt, und für diese Strecke liegt nichts bereit. '
+                + 'Es gilt das normale Höhenmodell – über „Gelände: …“ umstellen.');
+        return;
+      }
+      q = b.n; nichtsLaden = true;
+      setStatus(b.a < 0.995
+        ? `Gelände aus dem Speicher (${q}): ${Math.round(b.a * 100)} % der Strecke abgedeckt, der Rest bleibt das normale Höhenmodell. Nichts nachgeladen.`
+        : `Gelände aus dem Speicher (${q}). Nichts nachgeladen.`);
+    }
+  }
+  if (!nichtsLaden && (ask || !q)) {
     const size = (n) => (!open[n].length ? 'schon gespeichert' : `rund ${fmtInt(mb[n] < 1 ? 1 : mb[n] < 100 ? Math.round(mb[n]) : Math.round(mb[n] / 10) * 10)} MB`);
     const net = navigator.connection || {}, first = pref || (net.type === 'cellular' || net.saveData ? 'mittel' : 'hoch');
     q = await askChoice(`Genaueres Gelände für diese Strecke laden? Jetzt gilt: ${hiresValid() ? HIRES.q : 'grob'}. Geladenes bleibt auf dem Gerät.
@@ -1598,11 +1633,22 @@ async function buildHiresNow(ask) {
       { value: 'hoch', label: 'Hoch', hint: `${size('hoch')}${open.hoch.length ? ', geht auch unterwegs' : ''}. Felder von 25 m, ${halbKm('hoch')} km links und rechts. Gipfel auf ${TERR.hoch.low} m genau — gleiche Schärfe wie „Extra fein“ auf der Strecke, dafür viel weiter zur Seite`, primary: first === 'hoch' },
       { value: 'mittel', label: 'Mittel', hint: `${size('mittel')}${open.mittel.length ? ', für unterwegs' : ''}. Felder von 50 m, ${halbKm('mittel')} km links und rechts. Gipfel auf ${TERR.mittel.low} m genau`, primary: first === 'mittel' },
       { value: 'niedrig', label: 'Niedrig, dafür weit', hint: `${size('niedrig')}. Felder von 50 m, ${halbKm('niedrig')} km links und rechts. Gipfel nur auf ${TERR.niedrig.low} m genau`, primary: first === 'niedrig' },
-      { value: 'sehr', label: 'Sehr niedrig, am weitesten', hint: `${size('sehr')}. Felder von 100 m, ${halbKm('sehr')} km links und rechts. Gipfel nur auf ${TERR.sehr.low} m genau — zum Abschätzen von Ausweichraum, nicht für Mindestflughöhen`, primary: first === 'sehr' }], 'Nicht jetzt');
+      { value: 'sehr', label: 'Sehr niedrig, am weitesten', hint: `${size('sehr')}. Felder von 100 m, ${halbKm('sehr')} km links und rechts. Gipfel nur auf ${TERR.sehr.low} m genau — zum Abschätzen von Ausweichraum, nicht für Mindestflughöhen`, primary: first === 'sehr' },
+      { value: 'nichts', label: 'Nichts nachladen', hint: 'Nur was schon auf dem Gerät liegt. Gilt dauerhaft, bis du hier etwas anderes wählst – auch kleine Mengen werden dann nicht mehr ungefragt geholt. Schont das mobile Volumen.' }], 'Nicht jetzt');
     if (!q) { if (!hiresValid()) setStatus('Genaueres Gelände nicht geladen. Es gilt das normale Höhenmodell.'); return; }
     localStorage.setItem('querschnitt.gelaende', q);
+    if (q === 'nichts') {
+      const b = besteGespeicherte();
+      if (!b || b.a <= 0) {
+        setStatus('Gemerkt: nichts nachladen. Für diese Strecke liegt noch nichts bereit, es gilt das normale Höhenmodell.');
+        return;
+      }
+      q = b.n; nichtsLaden = true;
+      setStatus(`Gemerkt: nichts nachladen. Aus dem Speicher (${q}): ${Math.round(b.a * 100)} % der Strecke abgedeckt.`);
+    }
   }
-  const { z, pool, step } = TERR[q], half = terrHalf(q), list = open[q], sig = routeSig(route, q);
+  const { z, pool, step } = TERR[q], half = terrHalf(q), sig = routeSig(route, q);
+  const list = nichtsLaden ? [] : open[q];      // bei "nichts nachladen" wird nur Vorhandenes genutzt
   const { nA, nX } = hiresDims(q);
   if (list.length) {
     const ctl = loadAbort = new AbortController(), je = tileMB(z), all = list.length * je;
@@ -1660,7 +1706,8 @@ async function buildHiresNow(ask) {
   hiresTileCache.clear();
   state.stepCache.clear();
   if (typeof view3d !== 'undefined') view3d.routeRef = null;
-  setStatus(`Gelände geladen: ${q}${empty.size ? `, ${empty.size} Kacheln ohne Daten (dort Höhenmodell)` : ''}. ${TERR[q].feld}, ${halbKm(q)} km links und rechts. Einzelne Gipfel können bis ${TERR[q].low} m höher sein${TERR[q].lowAussen ? `, außerhalb der inneren ${(TERR[q].fein / 1000)} km bis ${TERR[q].lowAussen} m` : ''}.`);
+  // "geladen" waere gelogen, wenn alles aus dem Speicher kam
+  setStatus(`${nichtsLaden ? 'Gelände aus dem Speicher' : 'Gelände geladen'}: ${q}${empty.size ? `, ${empty.size} Kacheln ohne Daten (dort Höhenmodell)` : ''}. ${TERR[q].feld}, ${halbKm(q)} km links und rechts. Einzelne Gipfel können bis ${TERR[q].low} m höher sein${TERR[q].lowAussen ? `, außerhalb der inneren ${(TERR[q].fein / 1000)} km bis ${TERR[q].lowAussen} m` : ''}.`);
   drawSection();
   if (typeof update3d === 'function') update3d();
 }
@@ -6400,11 +6447,15 @@ function sinkAusrichtung(zielLat, zielLon) {
   if (kurs === null) return { ok: true, grund: 'kein Kurs bekannt', art: 'planung' };
   if (!sinkTorAn()) return { ok: true, grund: 'Sperre aus', art: 'aus' };
 
-  // Liegt der Platz voraus?
-  const zu = bearingDeg(state.pos ? state.pos.lat : zielLat,
-                        state.pos ? state.pos.lon : zielLon, zielLat, zielLon);
-  const abVoraus = Number.isFinite(zu) ? winkelAb(kurs, zu) : 0;
-  const voraus = abVoraus <= SINK_VORAUS_GRAD;
+  // Liegt der Platz voraus? Das laesst sich NUR mit eigener Position sagen.
+  // Vorher stand hier ein Rueckfall auf das Ziel selbst: bearingDeg(Ziel, Ziel)
+  // ist 0, und damit wurde aus "liegt der Platz voraus" die Frage "zeigst du
+  // nach Norden". Liefert der Simulator nur die Lage und keine Position, wird
+  // die Pruefung jetzt uebersprungen statt geraten.
+  const ortDa = !!(state.pos && Number.isFinite(state.pos.lat) && Number.isFinite(state.pos.lon));
+  const zu = ortDa ? bearingDeg(state.pos.lat, state.pos.lon, zielLat, zielLon) : NaN;
+  const abVoraus = Number.isFinite(zu) ? winkelAb(kurs, zu) : null;
+  const voraus = abVoraus === null ? true : abVoraus <= SINK_VORAUS_GRAD;
 
   // Welche Landerichtung passt am besten?
   const code = state.route && state.route.codes ? state.route.codes[state.route.codes.length - 1] : '';
@@ -6421,7 +6472,7 @@ function sinkAusrichtung(zielLat, zielLon) {
     const ausgerichtet = beste.ab <= SINK_AUSR_GRAD;
     return {
       ok: ausgerichtet && voraus,
-      art: 'bahn', ab: beste.ab, abVoraus, voraus,
+      art: 'bahn', ab: beste.ab, abVoraus, voraus, ortDa,
       kennung: beste.bahn.kennung, genau: beste.bahn.genau,
       richt: Math.round(beste.richt),
       grund: !voraus ? 'Platz liegt nicht voraus'
@@ -6432,8 +6483,9 @@ function sinkAusrichtung(zielLat, zielLon) {
 
   // Keine Bahndaten: nur die Peilung zum Platz
   return {
-    ok: voraus, art: 'peilung', abVoraus, voraus,
-    grund: voraus ? 'Kurs grob zum Platz' : 'Platz liegt nicht voraus',
+    ok: voraus, art: 'peilung', abVoraus, voraus, ortDa,
+    grund: !ortDa ? 'Kurs bekannt, Position nicht'
+         : voraus ? 'Kurs grob zum Platz' : 'Platz liegt nicht voraus',
   };
 }
 
@@ -6457,6 +6509,9 @@ function sinkMeldung() {
     // Bahnrichtung wegfliegt, und das liest sich dann wie ein Widerspruch.
     const warum = !a.voraus
       ? 'der Platz liegt nicht voraus (' + Math.round(a.abVoraus) + '° ab vom Kurs)'
+      : !a.ortDa && a.art === 'bahn'
+        ? 'du bist nicht auf Anflugkurs – Bahn ' + (a.kennung || '?') + ' liegt auf '
+          + String(a.richt).padStart(3, '0') + '°, dein Kurs ' + Math.round(a.ab) + '° daneben'
       : a.art === 'bahn'
         ? 'du bist nicht auf Anflugkurs – Bahn ' + (a.kennung || '?') + ' liegt auf '
           + String(a.richt).padStart(3, '0') + '°, dein Kurs ' + Math.round(a.ab) + '° daneben'
@@ -6466,7 +6521,8 @@ function sinkMeldung() {
   }
   let wo = '';
   if (a.art === 'bahn') wo = ' Auf Anflugkurs Bahn ' + (a.kennung || '?')
-                           + (a.genau ? '' : ' (Richtung genähert)') + '.';
+                           + (a.genau ? '' : ' (Richtung genähert)')
+                           + (a.ortDa === false ? ' – ohne eigene Position nur die Bahnrichtung geprüft' : '') + '.';
   else if (a.art === 'peilung') wo = ' Kurs grob zum Platz; keine Bahndaten, '
                                    + 'darum nicht gegen die Landerichtung geprüft.';
   return '3°-Sinkflug: Anflugprofil zur Planung, KEINE Gleitstrecke bei Motorausfall.'
@@ -6572,14 +6628,22 @@ function sinkProfil(sdRoh, samplesRoh, NRoh) {
    GELAENDEHOEHE: dort ist der Berg, nicht der Pfad. */
 function buildSink3d(T) {
   const v = view3d;
-  disposeGroup(v.sinkGroup);
-  v.sinkGroup = null;
   const sd = stepData(state.stepIdx);
   const samples = state.route && state.route.samples;
-  if (!sd || !samples) return;
+  if (!sd || !samples) {
+    if (v.sinkGroup) { disposeGroup(v.sinkGroup); v.sinkGroup = null; v.sinkKey = 'aus'; }
+    return;
+  }
   const sp = sinkProfil(sd, samples, sd.N);
   state.sinkInfo = sp;        // damit die Statuszeile auch ohne Cross-Section stimmt
-  if (!sp || !sp.sichtbar) return;
+  const schl = sinkSchluessel(sp);
+  const steht = !!v.sinkGroup;
+  const sollStehen = !!(sp && sp.sichtbar);
+  if (schl === v.sinkKey && steht === sollStehen) return;   // nichts hat sich geaendert
+  disposeGroup(v.sinkGroup);
+  v.sinkGroup = null;
+  v.sinkKey = schl;
+  if (!sollStehen) return;
 
   const g = new T.Group();
   const matOk = new T.LineBasicMaterial({ color: 0xe25ac0, transparent: true, opacity: 0.9 });
@@ -6658,6 +6722,22 @@ function buildSink3d(T) {
 
   v.sinkGroup = g;
   v.scene.add(g);
+}
+
+/* Nur neu bauen, wenn sich am Bild wirklich etwas aendert. update3d() laeuft
+   ueber setPosS bei JEDER neuen Position - ohne Schluessel warf das rund zwanzig
+   Geometrien je Bild weg und legte sie neu an. Das kostete kaum Rechenzeit, aber
+   es ist genau die Art Muell, die auf dem Handy das Ruckeln macht.
+
+   Im Schluessel steht alles, was die Kaesten verschiebt: Hoehe, Zielhoehe,
+   Sinkstrecke, Zahl der Gelaendetreffer und ob ueberhaupt gezeigt wird. Die
+   eigene Position gehoert NICHT hinein - die Kaesten stehen fest im Raum, man
+   fliegt durch sie hindurch. Ihre Sichtbarkeit haengt zwar an der Position,
+   aber die steckt schon im Befund der Anflugpruefung. */
+function sinkSchluessel(sp) {
+  if (!sp) return 'aus';
+  return [sp.sichtbar ? 1 : 0, Math.round(sp.hoeheM), Math.round(sp.zielM),
+          Math.round(sp.sinkKm * 100), sp.stoss.length].join('|');
 }
 
 /* Gekapselter Aufruf: ein Fehler im Sinkprofil darf die 3D-Sicht nicht anhalten. */
