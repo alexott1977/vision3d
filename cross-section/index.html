@@ -10186,6 +10186,11 @@ const ATT_TAU_MIN = 25, ATT_TAU_MAX = 200;   // Grenzen der mitlaufenden Zeitkon
 const ATT_VOR_AB_MS = 60;     // erst ab diesem Meldeabstand vorausrechnen
 const ATT_VOR_DAEMPF = 0.7;   // nur 70 % der gemessenen Rate weiterdrehen
 const ATT_VOR_MAX_GRAD = 12;  // mehr als so viel Grad nie vorausrechnen
+// Wie viele mittlere Takte weit vorausgerechnet wird. Einer reicht nicht: Kommt ein Paket
+// ueber WLAN verspaetet, stand das Bild die zweite Haelfte der Luecke still. Gerechnet mit
+// 12 % verspaeteten Paketen faellt die Bewegung im schwaechsten Bild auf 28 % des Mittels,
+// mit zwei Takten auf 67 %.
+const ATT_VOR_TAKTE = 2;
 // Nach dieser Zeit ohne neue Lage gilt sie als veraltet. Ein stehengebliebener
 // künstlicher Horizont ist gefährlicher als gar keiner: er sieht gleich aus,
 // zeigt aber die Lage von vorhin.
@@ -10442,11 +10447,17 @@ function onSimAtt(d) {
   if (vorher && dtp > 5 && dtp < 500) {
     const dKurs = (Number.isFinite(t.ziel.heading) && Number.isFinite(vorher.heading))
       ? ((t.ziel.heading - vorher.heading + 540) % 360) - 180 : 0;
-    state.sim.rate = {
+    const roh = {
       roll: (t.ziel.roll - vorher.roll) / dtp,
       pitch: (t.ziel.pitch - vorher.pitch) / dtp,
       heading: dKurs / dtp,
     };
+    // Nur endliche Raten durchlassen. Ein einziges NaN hier macht die Anzeige
+    // dauerhaft unbrauchbar, weil t.roll += (NaN - t.roll) * f nie zurueckfindet -
+    // am 29.12.2026 im Browser nachgestellt: Die Rate erholte sich, die Pakete
+    // flossen weiter, das Ziel war gueltig, und die Anzeige blieb trotzdem tot.
+    state.sim.rate = (Number.isFinite(roh.roll) && Number.isFinite(roh.pitch)
+      && Number.isFinite(roh.heading)) ? roh : null;
   } else {
     state.sim.rate = null;
   }
@@ -10530,12 +10541,18 @@ function flugLauf() {
       let zRoll = t.ziel.roll, zPitch = t.ziel.pitch, zKurs = t.ziel.heading;
       const rate = state.sim.rate;
       if (rate && attLuecke > ATT_VOR_AB_MS && !t.alt) {
-        const vor = Math.min(seit, attLuecke) * ATT_VOR_DAEMPF;
+        const vor = Math.min(seit, attLuecke * ATT_VOR_TAKTE) * ATT_VOR_DAEMPF;
         const grenze = (w) => clamp(w, -ATT_VOR_MAX_GRAD, ATT_VOR_MAX_GRAD);
         zRoll = clamp(zRoll + grenze(rate.roll * vor), -179, 179);
         zPitch = clamp(zPitch + grenze(rate.pitch * vor), -85, 85);
         if (Number.isFinite(zKurs)) zKurs = zKurs + grenze(rate.heading * vor);
       }
+      // Selbstheilung: Ist die Anzeige trotz allem einmal entgleist, springt sie auf
+      // den gueltigen Zielwert statt fuer immer stehenzubleiben. Lieber ein Sprung als
+      // ein toter Horizont - und der Pilot sieht sofort wieder die richtige Lage.
+      if (!Number.isFinite(t.roll)) t.roll = Number.isFinite(zRoll) ? zRoll : 0;
+      if (!Number.isFinite(t.pitch)) t.pitch = Number.isFinite(zPitch) ? zPitch : 0;
+      if (!Number.isFinite(t.heading)) t.heading = Number.isFinite(zKurs) ? zKurs : 0;
       const f = 1 - Math.exp(-dt / tau);
       t.roll += (zRoll - t.roll) * f;
       t.pitch += (zPitch - t.pitch) * f;
