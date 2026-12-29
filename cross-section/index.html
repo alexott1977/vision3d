@@ -8683,7 +8683,7 @@ function updateInfo(sd, eta) {
    legt man v/60 NM zurueck, und das ist der halbe Kreisumfang: r = v/(60*pi).
    Bei 100 kt sind das 0,53 NM, was zur Faustformel passt.
    --------------------------------------------------------------------------- */
-const HOLD_DRUCK_MS = 2500;          // so lange muss der Finger liegen bleiben
+const HOLD_DRUCK_MS = 1000;          // so lange muss der Finger liegen bleiben
 // Erst 5 s, auf Wunsch halbiert: fuenf Sekunden Fingerhalten sind im Cockpit zu lang.
 // Kurz genug darf es auch nicht werden, sonst oeffnet sich das Menue beim Verschieben.
 let holdLayer = null, holdDruck = null, holdRing = null, holdWachsen = null;
