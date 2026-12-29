@@ -6661,9 +6661,11 @@ function drawHud3d(s, flyKm, on) {
   let kt, ktLbl;
   if (useGps && Number.isFinite(state.pos.speed) && state.pos.speed >= 0) { kt = Math.round(state.pos.speed * KT_PER_MS); ktLbl = 'GS'; }
   else { kt = Math.round(Number(el.tas.value) || 0); ktLbl = 'TAS'; }
-  o += `<rect x="6" y="${cy - 16}" width="72" height="32" rx="4" fill="rgba(0,0,0,0.45)" stroke="${GREEN}"/>`;
+  // Kasten ist hoeher als die anderen beiden: darunter steht klein die Umrechnung in km/h.
+  o += `<rect x="6" y="${cy - 16}" width="72" height="45" rx="4" fill="rgba(0,0,0,0.45)" stroke="${GREEN}"/>`;
   o += `<text x="42" y="${cy - 2}" text-anchor="middle" fill="#fff" font-size="15" font-weight="700">${kt} kt</text>`;
-  o += `<text x="42" y="${cy + 12}" text-anchor="middle" fill="${GREEN}" font-size="10">${ktLbl}</text>`;
+  o += `<text x="42" y="${cy + 10}" text-anchor="middle" fill="#9fb6d9" font-size="9.5">${Math.round(kt * 1.852)} km/h</text>`;
+  o += `<text x="42" y="${cy + 24}" text-anchor="middle" fill="${GREEN}" font-size="10">${ktLbl}</text>`;
   // Höhe rechts: GPS-Höhe im Flug, sonst Plan-Höhe; plus Abstand über Gelände
   // Im Flugmodus nur echte GPS-Höhe anzeigen. Liefert der Browser keine Höhe, steht dort „—“ statt der Plan-Höhe.
   const gpsAlt = useGps && Number.isFinite(state.gpsInfo.alt);
@@ -8840,34 +8842,38 @@ async function holdFragen(lat, lon) {
 function holdLangdruck() {
   if (!state.map) return;
   const karte = state.map.getContainer();
-  // Zeigerereignisse statt Maus- und Leaflet-Ereignissen: Sie kommen von Maus,
-  // Finger und Stift gleichermassen. Die erste Fassung horchte auf das
-  // Kartenereignis 'mousedown' und auf 'touchstart'. Das erste kommt auf dem
-  // Handy beim Aufsetzen des Fingers nicht, das zweite feuert Leaflet ueberhaupt
-  // nicht als Kartenereignis - auf Tastbildschirmen tat der lange Druck nichts.
-  let zeiger = null, startXY = null;
-  // Ein Finger liegt nie still. Die erste Fassung brach schon bei 'dragstart' und
-  // 'movestart' ab, also beim kleinsten Wackeln; so kam der Druck nie zustande.
-  // Erst jenseits dieser Strecke gilt es als Schieben.
+  // Zwei Wege zum selben Ziel, beide in der EINFANGPHASE am Kartenbehaelter.
+  //
+  // v4.2 horchte in der Blasenphase. Auf dem Handy kam dort nichts an: Leaflet
+  // behandelt Beruehrungen in eigenen Horchern auf inneren Ebenen und stoppt die
+  // Weitergabe nach oben, bevor das Ereignis den Behaelter erreicht. Mit der Maus
+  // nimmt Leaflet einen anderen Weg - darum ging es dort und auf dem Handy nicht.
+  // In der Einfangphase laeuft unser Horcher VOR allen Kindern; stopPropagation
+  // weiter unten kann ihn nicht mehr aussperren.
+  //
+  // Dazu als zweiter Weg die alten Beruehrungsereignisse (touchstart und so fort).
+  // Wo Zeigerereignisse vom Browser abgebrochen werden, tragen sie noch.
+  let aktiv = null, startXY = null;
+  // Ein Finger liegt nie still. Erst jenseits dieser Strecke gilt es als Schieben.
   const WACKEL_PX = 16;
+  const EIN = { capture: true, passive: true };
 
   const stopp = () => {
-    zeiger = null; startXY = null;
+    aktiv = null; startXY = null;
     if (holdWachsen) { clearInterval(holdWachsen); holdWachsen = null; }
     if (holdDruck) { clearTimeout(holdDruck); holdDruck = null; }
     if (holdRing) { state.map.removeLayer(holdRing); holdRing = null; }
   };
 
-  karte.addEventListener('pointerdown', (e) => {
-    if (zeiger !== null) { stopp(); return; }        // zweiter Finger: Zoomen, nicht halten
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (e.target && e.target.closest && e.target.closest('.leaflet-control')) return;
-    stopp();
+  // p: etwas mit clientX/clientY (Zeigerereignis oder Beruehrung)
+  const beginn = (p, kennung, ziel) => {
+    if (aktiv !== null) return;
+    if (ziel && ziel.closest && ziel.closest('.leaflet-control')) return;
     let ll = null;
-    try { ll = state.map.mouseEventToLatLng(e); } catch (err) { return; }
+    try { ll = state.map.mouseEventToLatLng(p); } catch (e) { return; }
     if (!ll) return;
-    zeiger = e.pointerId;
-    startXY = { x: e.clientX, y: e.clientY };
+    aktiv = kennung;
+    startXY = { x: p.clientX, y: p.clientY };
     let r = 6;
     holdRing = L.circleMarker(ll, { radius: r, color: '#1e88e5', weight: 2,
                                     opacity: .8, fillOpacity: .08 }).addTo(state.map);
@@ -8875,24 +8881,39 @@ function holdLangdruck() {
     holdDruck = setTimeout(() => {
       clearInterval(holdWachsen); holdWachsen = null;
       if (holdRing) { state.map.removeLayer(holdRing); holdRing = null; }
-      holdDruck = null; zeiger = null; startXY = null;
+      holdDruck = null; aktiv = null; startXY = null;
       holdFragen(ll.lat, ll.lng);
     }, HOLD_DRUCK_MS);
-  }, { passive: true });
+  };
+  const bewegt = (p, kennung) => {
+    if (aktiv === null || aktiv !== kennung || !startXY) return;
+    if (Math.hypot(p.clientX - startXY.x, p.clientY - startXY.y) > WACKEL_PX) stopp();
+  };
 
-  karte.addEventListener('pointermove', (e) => {
-    if (zeiger === null || e.pointerId !== zeiger || !startXY) return;
-    if (Math.hypot(e.clientX - startXY.x, e.clientY - startXY.y) > WACKEL_PX) stopp();
-  }, { passive: true });
+  // Weg 1: Zeigerereignisse
+  karte.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (aktiv !== null) { stopp(); return; }          // zweiter Finger: Zoomen
+    beginn(e, 'p' + e.pointerId, e.target);
+  }, EIN);
+  karte.addEventListener('pointermove', (e) => bewegt(e, 'p' + e.pointerId), EIN);
+  for (const n of ['pointerup', 'pointercancel'])
+    karte.addEventListener(n, (e) => { if (aktiv === 'p' + e.pointerId) stopp(); }, EIN);
 
-  for (const n of ['pointerup', 'pointercancel', 'pointerleave']) {
-    karte.addEventListener(n, (e) => {
-      if (zeiger === null || e.pointerId !== zeiger) return;
-      stopp();
-    }, { passive: true });
-  }
+  // Weg 2: Beruehrungsereignisse, falls die Zeigerereignisse nicht durchkommen
+  karte.addEventListener('touchstart', (e) => {
+    if (!e.touches || e.touches.length !== 1) { stopp(); return; }
+    if (aktiv !== null) return;                        // Weg 1 war schneller
+    beginn(e.touches[0], 't', e.target);
+  }, EIN);
+  karte.addEventListener('touchmove', (e) => {
+    if (!e.touches || !e.touches.length) return;
+    bewegt(e.touches[0], 't');
+  }, EIN);
+  for (const n of ['touchend', 'touchcancel'])
+    karte.addEventListener(n, () => { if (aktiv === 't') stopp(); }, EIN);
+
   state.map.on('zoomstart', stopp);
-
   // Das eingebaute Kontextmenue beim langen Druck stoert sonst
   karte.addEventListener('contextmenu', (e) => e.preventDefault());
 }
