@@ -8195,17 +8195,22 @@ function addPrecip3d(T, sd, parent) {
    mit ihren amtlichen Koordinaten dazu. Beide liegen 5 bzw. 3 m neben der Mittellinie, die aus
    den beiden Localizern gerechnet ist - eine Gegenprobe, die beides zugleich bestaetigt.
    ERTUL traegt 26 ft ueber dem 3,00-Grad-Gleitweg, 2 NM liegt 5 ft darueber.
-   JA555 gehoert zu einem Uebergang aus Suedosten und liegt 6 NM neben der Achse; welche Punkte
-   diesen Uebergang in welcher Reihenfolge bilden, steht nur in der Anflugkarte, nicht in den
-   Koordinatentabellen. Deshalb steht JA555 hier als blosse Lage ohne Schenkel.
+   JA555 gehoert zum Uebergang aus Suedosten und liegt 6 NM neben der Achse. Dessen Reihenfolge
+   stand zunaechst nicht fest, weshalb JA555 lange als blosse Lage ohne Schenkel dastand; seit
+   der amtlichen Verfahrenstabelle ist der Uebergang gezeichnet und gegengerechnet.
+
+   SID und STAR sind weiterhin nur als Punkte vorgesehen, ohne Schenkel: welche Punkte in
+   welcher Reihenfolge einen Abflug oder eine Ankunft bilden, steht in den Karten und nicht
+   in den Koordinatentabellen. Eine geratene Reihenfolge saehe aus wie ein Verfahren und waere
+   keins. Ein Eintrag mit nurPunkte: true zeichnet darum nur die benannten Punkte mit ihrem Lot.
 
    Darstellung zur Lagebeurteilung, damit man sieht, wo der Instrumentenverkehr herunterkommt.
    Keine Navigationsgrundlage: dafuer gelten die Anflugkarten des Luftfahrthandbuchs. */
 const EDJA_LL = { lat: 47.988822, lon: 10.239483 };
 const EDJA_NAH_KM = 30;          // nur zeichnen, wenn die Strecke so nah an Memmingen vorbeifuehrt
-/* Art des Verfahrens: bestimmt Farbe und Strichlänge. ils und rnp sind die beiden Anflüge,
-   sid und star sind vorgesehen, aber noch nicht gezeichnet — dafür fehlen mir die Reihenfolgen
-   der Punkte und ihre Höhen aus den Karten; die Koordinatentabellen allein geben sie nicht her. */
+/* Art des Verfahrens: bestimmt Farbe und Strichlänge. ils und rnp sind die beiden Anflüge.
+   sid und star werden als blosse Punkte gezeichnet, ohne Schenkel dazwischen — die Reihenfolgen
+   stehen in den Karten, nicht in den Koordinatentabellen. */
 const APR_ART = {
   // Anflugbahnen rot: sie sind das, woran man den Gleitwinkel abliest, und sollen sich
   // von Lufträumen (gelb), Orten (weiß) und Wegpunkten (hellblau) klar abheben.
@@ -8214,6 +8219,7 @@ const APR_ART = {
   trans: { farbe: 0xb57aff, strich: 1.1,  lueck: 0.55, rohr: 0.10, name: 'Übergang' },
   miss:  { farbe: 0xff7a3d, strich: 1.6,  lueck: 0.7,  rohr: 0.10, name: 'Fehlanflug' },
   hold:  { farbe: 0x66e0c8, strich: 0.45, lueck: 0.3,  rohr: 0.08, name: 'Warteverfahren' },
+  // SID und STAR tragen nurPunkte: true - Farbe und Name gelten fuer die Schilder
   sid:   { farbe: 0x7cf2a8, strich: 1.2,  lueck: 0.5,  rohr: 0.10, name: 'SID' },
   star:  { farbe: 0xffd166, strich: 1.2,  lueck: 0.5,  rohr: 0.10, name: 'STAR' },
 };
@@ -8726,6 +8732,10 @@ function addAnfluege3d(T, parent) {
         punkte.push(new T.Vector3(p.x, y(A.ft + (B.ft - A.ft) * f), p.z));
       }
     }
+    /* Verfahren ohne belegte Reihenfolge (SID, STAR) bekommen keine Schenkel: nur die
+       benannten Punkte mit ihrem Lot. So sieht man, WO die Punkte liegen, ohne dass eine
+       geratene Linie wie ein veröffentlichtes Verfahren aussieht. */
+    if (!a.nurPunkte) {
     if (punkte.length < 2) continue;
     // Durchscheinendes Rohr: aus der Ferne sichtbar, wo eine Linie nur ein Haar breit wäre.
     // WebGL kennt keine Linienbreite, deshalb echte Geometrie statt linewidth.
@@ -8741,6 +8751,7 @@ function addAnfluege3d(T, parent) {
     const linie = new T.Line(geo, new T.LineDashedMaterial({ color: k.farbe, dashSize: k.strich, gapSize: k.lueck, transparent: true, opacity: 0.95 }));
     linie.computeLineDistances();   // ohne das bleibt die Linie durchgezogen
     parent.add(linie);
+    }
     // Senkrechtes Lot zum Boden: sonst lässt sich im Bild nicht sagen, worüber der Punkt steht
     let erst = true;
     for (const w of a.pts) {
