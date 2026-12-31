@@ -194,8 +194,23 @@
     #sinkBar { display: none; }
     body[data-view="xs"] #sinkBar, body[data-view="3d"] #sinkBar { display: flex; }
     .sinkbar { gap: 14px; padding: 2px 10px 6px; flex-wrap: wrap; }
+    /* Holding-Feld: durchscheinend, damit die Karte darunter lesbar bleibt.
+       Ganz ohne Hintergrund ginge nicht - es sind mehrere Zeilen ueber
+       wechselndem Kartenbild. Weichzeichner und Schattenkante halten den Text
+       lesbar, ohne die Karte zu verdecken. */
     .leaflet-tooltip.hold-tip { width: max-content; max-width: min(78vw, 270px);
-      white-space: normal; line-height: 1.35; font-size: 12px; }
+      white-space: normal; line-height: 1.35; font-size: 12px;
+      background: rgba(255,255,255,0.58); backdrop-filter: blur(3px);
+      border: 1px solid rgba(13,42,82,0.35); color: #0d2a52;
+      box-shadow: none; padding: 6px 22px 6px 9px; pointer-events: auto; }
+    .leaflet-tooltip.hold-tip::before { border-top-color: rgba(255,255,255,0.58); }
+    html.dark .leaflet-tooltip.hold-tip { background: rgba(10,18,36,0.55);
+      border-color: rgba(150,180,230,0.4); color: #eaf1ff; }
+    html.dark .leaflet-tooltip.hold-tip::before { border-top-color: rgba(10,18,36,0.55); }
+    .hold-zu { position: absolute; top: 1px; right: 3px; width: 17px; height: 17px;
+      line-height: 16px; text-align: center; border-radius: 999px; cursor: pointer;
+      font-size: 13px; font-weight: 700; opacity: .65; }
+    .hold-zu:hover { opacity: 1; background: rgba(13,42,82,0.12); }
 
     /* Sektorbeschriftung im Warteverfahren: kein Kasten, damit die Karte
        darunter sichtbar bleibt - der Sektor ist ohnehin schon eingefaerbt. */
@@ -10088,8 +10103,9 @@ async function holdFragen(lat, lon) {
   L.circleMarker([lat, lon], { radius: 5, color: '#0d47a1', weight: 2, opacity: 0.9,
                                fillColor: '#fff', fillOpacity: 0.85 }).addTo(holdLayer);
   const name = art ? HOLD_NAME[art] : null;
-  L.marker([lat, lon], { opacity: 0 }).addTo(holdLayer).bindTooltip(
+  const holdMk = L.marker([lat, lon], { opacity: 0 }).addTo(holdLayer).bindTooltip(
     // Knapp halten: auf dem Handy verdeckt jede weitere Zeile die Karte.
+    '<span class="hold-zu" role="button" tabindex="0" title="Feld schließen" aria-label="Feld schließen">\u00d7</span>' +
     'inbound ' + String(ib).padStart(3, '0') + '° · ' +
     bein.toString().replace('.', ',') + ' min · <b>' +
     (rechts ? 'rechts' : 'links') + 'herum</b><br>' +
@@ -10097,7 +10113,21 @@ async function holdFragen(lat, lon) {
             (nah ? '<br><span style="opacity:.85">Dicht an der Sektorgrenze – ICAO erlaubt hier ' +
                    nah.arten.map((a) => HOLD_NAME[a]).join(' oder ') + '</span>' : '')
           : '<b>Einflugart offen</b> – ohne Steuerkurs nicht bestimmbar'),
-    { permanent: true, direction: 'top', offset: [0, -8], className: 'hold-tip' }).openTooltip();
+    { permanent: true, direction: 'top', offset: [0, -8], className: 'hold-tip', interactive: true }).openTooltip();
+  /* Das Kreuz schließt nur das Feld, nicht das Warteverfahren: die Zeichnung
+     auf der Karte bleibt. Der Tooltip wird dabei nur ausgeblendet, nicht
+     aufgelöst - so holt ihn ein Tipp auf den Haltepunkt unverändert zurück,
+     ohne dass der Text neu gebaut werden müsste. */
+  {
+    const el = holdMk.getTooltip() && holdMk.getTooltip().getElement();
+    const x = el && el.querySelector('.hold-zu');
+    if (x) {
+      const zu = (e) => { e.preventDefault(); e.stopPropagation(); el.style.display = 'none'; };
+      x.addEventListener('click', zu);
+      x.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') zu(e); });
+    }
+    holdMk.on('click', () => { if (el) el.style.display = ''; });
+  }
   setStatus('Warteverfahren eingezeichnet, ' + (rechts ? 'rechts' : 'links') + 'herum. ' + (name
     ? 'Du kommst aus dem ' + name + '-Sektor.' +
       (nah ? ' Dicht an der Grenze – erlaubt sind hier ' +
