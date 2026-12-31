@@ -6420,25 +6420,45 @@ function setTerrainTexture(on) {
 
 // Kleines Flugzeug aus einfachen Formen: Rumpf, Flügel, Leitwerk. Nase zeigt nach +z (lookAt).
 // Vergrößert dargestellt (Spannweite 120 m), damit es auf dem Bildschirm erkennbar ist.
+/* In der Aussenansicht sieht man das Flugzeug von hinten, und dort war es
+   schlecht zu erkennen: schmales Leitwerk, und gegen helles Gelaende oder
+   Gegenlicht lief die Lambert-Flaeche dunkel zu. Darum jetzt groesser, mit
+   Eigenleuchten (geht nie ganz ins Schwarze) und mit einem Leitwerk, das von
+   hinten die Silhouette traegt. Die Fluegelenden sind rot und gruen wie die
+   Positionslichter - so liest man die Querneigung auch von hinten sofort ab. */
 function makePlane3d(T) {
   const g = new T.Group();
-  const white = new T.MeshLambertMaterial({ color: 0xf5f5f5 });
-  const red = new T.MeshLambertMaterial({ color: 0xc62828 });
-  const body = new T.Mesh(new T.CylinderGeometry(0.006, 0.004, 0.1, 10), white);
+  const white = new T.MeshLambertMaterial({ color: 0xf7f9fc, emissive: 0x9aa4b4 });
+  const red = new T.MeshLambertMaterial({ color: 0xd32f2f, emissive: 0x5e1212 });
+  const links = new T.MeshLambertMaterial({ color: 0xff2d2d, emissive: 0xa01010 });
+  const rechts = new T.MeshLambertMaterial({ color: 0x25e05a, emissive: 0x0d6b28 });
+  const S = 1.55;                       // alles etwas groesser als vorher
+  const body = new T.Mesh(new T.CylinderGeometry(0.009 * S, 0.006 * S, 0.1 * S, 12), white);
   body.rotation.x = Math.PI / 2;
   g.add(body);
-  const nose = new T.Mesh(new T.SphereGeometry(0.006, 10, 6), white);
-  nose.position.z = 0.05;
+  const nose = new T.Mesh(new T.SphereGeometry(0.009 * S, 12, 8), white);
+  nose.position.z = 0.05 * S;
   g.add(nose);
-  const wing = new T.Mesh(new T.BoxGeometry(0.12, 0.002, 0.022), red);
-  wing.position.z = -0.005;
+  const wing = new T.Mesh(new T.BoxGeometry(0.12 * S, 0.0028 * S, 0.024 * S), red);
+  wing.position.z = -0.005 * S;
   g.add(wing);
-  const tail = new T.Mesh(new T.BoxGeometry(0.04, 0.002, 0.014), red);
-  tail.position.z = -0.045;
+  // Fluegelenden als Positionslichter: links rot, rechts gruen
+  for (const [x, mat] of [[-0.06 * S, links], [0.06 * S, rechts]]) {
+    const tip = new T.Mesh(new T.BoxGeometry(0.009 * S, 0.006 * S, 0.024 * S), mat);
+    tip.position.set(x, 0, -0.005 * S);
+    g.add(tip);
+  }
+  const tail = new T.Mesh(new T.BoxGeometry(0.052 * S, 0.0028 * S, 0.016 * S), red);
+  tail.position.z = -0.045 * S;
   g.add(tail);
-  const fin = new T.Mesh(new T.BoxGeometry(0.002, 0.018, 0.016), red);
-  fin.position.set(0, 0.009, -0.045);
+  // Seitenleitwerk: hoeher und dicker, es traegt von hinten die Silhouette
+  const fin = new T.Mesh(new T.BoxGeometry(0.0035 * S, 0.034 * S, 0.020 * S), red);
+  fin.position.set(0, 0.017 * S, -0.045 * S);
   g.add(fin);
+  // Weisse Kappe oben auf dem Leitwerk: der Punkt, den man von hinten zuerst findet
+  const kappe = new T.Mesh(new T.BoxGeometry(0.010 * S, 0.005 * S, 0.014 * S), white);
+  kappe.position.set(0, 0.035 * S, -0.045 * S);
+  g.add(kappe);
   return g;
 }
 
@@ -6709,6 +6729,53 @@ function sinkProfil(sdRoh, samplesRoh, NRoh) {
    der Sinkflug - ohne eine einzige Zahl zu lesen.
    Wo das Gelaende im Pfad steht, kommt statt des Kastens ein rotes X auf
    GELAENDEHOEHE: dort ist der Berg, nicht der Pfad. */
+/* Einen Punkt um km in Richtung brg versetzen. Flache Naeherung - ueber die
+   20 km eines Anflugs liegt der Fehler weit unter der Strichbreite. */
+function punktAus(lat, lon, brg, km) {
+  const rad = Math.PI / 180;
+  return {
+    lat: lat + (km * Math.cos(brg * rad)) / 111.2,
+    lon: lon + (km * Math.sin(brg * rad)) / (111.2 * Math.cos(lat * rad) || 1),
+  };
+}
+
+/* Die Achse, auf der der 3-Grad-Sinkflug liegen soll: die verlaengerte
+   Mittellinie der Ziel-Landebahn, nicht der letzte Streckenschenkel. Geflogen
+   wird am Ende die Bahn, nicht die Linie auf der Karte - ein Trichter, der
+   schraeg zur Bahn steht, fuehrt genau dorthin, wo man nicht hinwill.
+   Welche der beiden Landerichtungen gemeint ist, sagt im Flug der eigene Kurs
+   und bei der Planung am Boden der Kurs des letzten Streckenteils.
+   Ohne Bahndaten gibt es keine Achse - dann bleibt es beim Streckenverlauf. */
+function sinkBahnAchse() {
+  const codes = state.route && state.route.codes;
+  const code = codes && codes.length ? codes[codes.length - 1] : '';
+  if (!/^[A-Z]{4}$/.test(code || '')) return null;
+  const bahnen = bahnenVonPlatz(code);
+  if (!bahnen.length) return null;
+  let ref = sinkKurs();
+  if (ref === null) {
+    const sm = (state.route && state.route.samples) || [];
+    if (sm.length >= 2) {
+      const a = sm[Math.max(0, sm.length - 6)], b = sm[sm.length - 1];
+      ref = bearingDeg(a.lat, a.lon, b.lat, b.lon);
+    }
+  }
+  if (!Number.isFinite(ref)) return null;
+  let beste = null;
+  for (const b of bahnen) {
+    for (const richt of [b.kurs, (b.kurs + 180) % 360]) {
+      const ab = winkelAb(ref, richt);
+      if (!beste || ab < beste.ab) beste = { ab, richt, b };
+    }
+  }
+  if (!beste) return null;
+  // Aufsetzpunkt: von der Bahnmitte entgegen der Landerichtung um die halbe Laenge zurueck
+  const halbKm = (beste.b.laenge || 0) / 2000;
+  const t = punktAus(beste.b.lat, beste.b.lon, (beste.richt + 180) % 360, halbKm);
+  return { lat: t.lat, lon: t.lon, richt: beste.richt, ab: beste.ab,
+           elevM: beste.b.elevM, kennung: beste.b.kennung, genauLage: beste.b.genauLage };
+}
+
 function buildSink3d(T) {
   const v = view3d;
   const sd = stepData(state.stepIdx);
@@ -6719,7 +6786,8 @@ function buildSink3d(T) {
   }
   const sp = sinkProfil(sd, samples, sd.N);
   state.sinkInfo = sp;        // damit die Statuszeile auch ohne Cross-Section stimmt
-  const schl = sinkSchluessel(sp);
+  const bahn = sinkBahnAchse();
+  const schl = sinkSchluessel(sp) + (bahn ? `|b${bahn.kennung}${Math.round(bahn.richt)}` : '|route');
   const steht = !!v.sinkGroup;
   const sollStehen = !!(sp && sp.sichtbar);
   if (schl === v.sinkKey && steht === sollStehen) return;   // nichts hat sich geaendert
@@ -6755,15 +6823,32 @@ function buildSink3d(T) {
     return { x: -dz / L, z: dx / L };
   };
 
-  for (let i = 0; i <= KAESTEN; i++) {
+  /* Ein Kasten je Schritt: Ort, Querrichtung, Pfadhoehe und Gelaende.
+     Mit Bahndaten liegt die Reihe auf der verlaengerten Bahnmittellinie und
+     endet an der Schwelle; ohne sie bleibt es beim alten Streckenverlauf. */
+  const basisM = bahn && Number.isFinite(bahn.elevM) ? bahn.elevM : sp.pfadM(sp.gesamt);
+  const achse = (i) => {
+    if (bahn && Number.isFinite(basisM)) {
+      const dKm = (sp.sinkKm * (KAESTEN - i)) / KAESTEN;    // 0 an der Schwelle
+      const ll = punktAus(bahn.lat, bahn.lon, (bahn.richt + 180) % 360, dKm);
+      const rad = (bahn.richt * Math.PI) / 180;
+      const gKm = v.groundAt(ll.lat, ll.lon);
+      return { p: toXY(ll.lat, ll.lon),
+               q: { x: Math.cos(rad), z: Math.sin(rad) },   // rechtwinklig zur Landerichtung
+               yM: basisM + dKm * 1000 * SINK_TAN,
+               gM: Number.isFinite(gKm) ? gKm * 1000 : NaN };
+    }
     const sK = sp.sTod + (sp.sinkKm * i) / KAESTEN;
-    if (sK > sp.gesamt) break;
+    if (sK > sp.gesamt) return null;
     const ll = latLonAt(sK);
-    const p = toXY(ll.lat, ll.lon);
-    const q = querAt(sK);
-    const yM = sp.pfadM(sK);
+    return { p: toXY(ll.lat, ll.lon), q: querAt(sK), yM: sp.pfadM(sK), gM: sp.gelaendeAt(sK) };
+  };
+
+  for (let i = 0; i <= KAESTEN; i++) {
+    const A = achse(i);
+    if (!A) break;
+    const { p, q, yM, gM } = A;
     const y = (yM / 1000) * V3_VEX;
-    const gM = sp.gelaendeAt(sK);
     const frei = Number.isFinite(gM) ? yM - gM : 1;
 
     if (frei < 0) {
@@ -6799,13 +6884,12 @@ function buildSink3d(T) {
   for (const [sb, sh] of [[-1, +1], [+1, +1], [+1, -1], [-1, -1]]) {
     const pts = [];
     for (let i = 0; i <= KAESTEN; i++) {
-      const sK = sp.sTod + (sp.sinkKm * i) / KAESTEN;
-      if (sK > sp.gesamt) break;
-      const ll = latLonAt(sK);
-      const p = toXY(ll.lat, ll.lon);
-      const q = querAt(sK);
+      const A = achse(i);
+      if (!A) break;
       const m = masse(i);   // die Kante folgt der Verjuengung, sonst klafft sie auf
-      pts.push(new T.Vector3(p.x + q.x * (sb * m.b), (sp.pfadM(sK) / 1000) * V3_VEX + sh * m.h, p.z + q.z * (sb * m.b)));
+      pts.push(new T.Vector3(A.p.x + A.q.x * (sb * m.b),
+                             (A.yM / 1000) * V3_VEX + sh * m.h,
+                             A.p.z + A.q.z * (sb * m.b)));
     }
     if (pts.length > 1) {
       const l = new T.Line(new T.BufferGeometry().setFromPoints(pts), matOk);
@@ -8106,35 +8190,88 @@ function hindLaender() {
 async function loadHindernisse(net = false) {
   if (!state.hindLand) state.hindLand = (await kvGet('hindernisse').catch(() => null)) || {};
   const key = localStorage.getItem('querschnitt.oaKey');
-  let result = 'ok', verworfen = 0;
-  const need = net && key ? hindLaender().filter((c) => !state.hindLand[c]) : [];
+  const laender = hindLaender();
+  if (!laender.length) return { art: 'keine-route' };
+  if (!key) return { art: 'kein-schluessel' };
+  let verworfen = 0, geladen = 0;
+  const need = net ? laender.filter((c) => !state.hindLand[c]) : [];
   for (const c of need) {
     try {
       const alle = [];
+      let seiten = 0;
       for (let seite = 1; seite <= HIND_SEITEN; seite++) {
+        setStatus(`Hindernisse ${c}: Seite ${seite} \u2026`);
         const u = `https://api.core.openaip.net/api/obstacles?limit=1000&page=${seite}`
           + `&country=${c}&apiKey=${encodeURIComponent(key)}`;
         const r = await fetch(u);
-        if ([401, 403, 404].includes(r.status)) { result = 'abgelehnt'; break; }
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if ([401, 403].includes(r.status)) return { art: 'abgelehnt', land: c, code: r.status };
+        if (r.status === 404) return { art: 'kein-endpunkt', land: c };
+        if (!r.ok) return { art: 'fehler', land: c, grund: `HTTP ${r.status}` };
         const d = await r.json();
+        seiten = seite;
         for (const o of (d.items || [])) {
           const h = parseHind(o);
           if (h) alle.push(h); else verworfen++;
         }
         if (!d.nextPage) break;
       }
-      if (result === 'abgelehnt') break;
       state.hindLand[c] = alle;
+      geladen += alle.length;
+      console.info(`Hindernisse ${c}: ${alle.length} brauchbar aus ${seiten} Seite(n), ${verworfen} verworfen`);
     } catch (e) {
-      if (result === 'ok') result = 'fehler';
-      console.warn('Hindernisse nicht geladen', c, e.message);
+      return { art: 'fehler', land: c, grund: e.message };
     }
   }
   if (need.length) await kvSet('hindernisse', state.hindLand).catch(() => {});
   state.hindAll = Object.values(state.hindLand).flat();
   state.hindVerworfen = verworfen;
-  return result;
+  return { art: 'ok', geladen, gesamt: state.hindAll.length, laender, verworfen, neu: need.length };
+}
+
+/* Laedt die Hindernisse und sagt dem Piloten in der Statuszeile, was dabei
+   herauskam. Vorher lief das still im Hintergrund: Ohne Schluessel, bei
+   abgelehnter Anfrage und bei leerem Ergebnis sah alles gleich aus - naemlich
+   so, als gaebe es dort keine Hindernisse. Genau das ist die gefaehrlichste
+   Auskunft, die diese Ebene geben kann. */
+async function hindernisseHolen() {
+  if (state.hindLaeuft) return;
+  state.hindLaeuft = true;
+  try {
+    const r = await loadHindernisse(true);
+    if (r.art === 'keine-route') { setStatus('Hindernisse: erst eine Strecke anlegen.', true); return; }
+    if (r.art === 'kein-schluessel') {
+      setStatus('Hindernisse brauchen den openAIP-Schl\u00fcssel \u2013 oben unter Einstellungen eintragen.', true);
+      return;
+    }
+    if (r.art === 'abgelehnt') {
+      setStatus(`openAIP lehnt die Hindernisse ab (${r.code}) \u2013 Schl\u00fcssel pr\u00fcfen.`, true);
+      return;
+    }
+    if (r.art === 'kein-endpunkt') { setStatus('openAIP kennt die Hindernis-Abfrage nicht (404).', true); return; }
+    if (r.art === 'fehler') { setStatus(`Hindernisse ${r.land}: ${r.grund}`, true); return; }
+    const nah = hindNahCount();
+    setStatus(nah > 0
+      ? `Hindernisse: ${nah} an der Strecke (${r.gesamt} in ${r.laender.join(', ')}).`
+      : `Hindernisse: ${r.gesamt} in ${r.laender.join(', ')} geladen, aber keines im Umkreis von ${HIND_NAH_KM} km um die Strecke.`);
+    if (view3d.THREE) update3d();
+  } finally {
+    state.hindLaeuft = false;
+  }
+}
+
+/* Wie viele der geladenen Hindernisse liegen ueberhaupt an der Strecke?
+   Diese Zahl trennt "keine Daten" von "Daten da, aber nicht hier". */
+function hindNahCount() {
+  const v = view3d;
+  if (!state.hindAll || !v.xz || !v.xz.length) return 0;
+  let n = 0;
+  for (const h of state.hindAll) {
+    const q = toXY(h.lat, h.lon);
+    for (let i = 0; i < v.xz.length; i += 2) {
+      if ((v.xz[i].x - q.x) ** 2 + (v.xz[i].z - q.z) ** 2 <= HIND_NAH_KM * HIND_NAH_KM) { n++; break; }
+    }
+  }
+  return n;
 }
 
 /* Hindernisse in der 3D-Sicht: senkrechter Strich vom Gelaende bis zur Spitze.
@@ -8144,15 +8281,7 @@ async function loadHindernisse(net = false) {
 function addHindernisse3d(T, parent) {
   const v = view3d;
   if (state.hindOn === false) return;
-  if (!state.hindAll) {
-    if (!state.hindLaeuft && localStorage.getItem('querschnitt.oaKey')) {
-      state.hindLaeuft = true;
-      loadHindernisse(true)
-        .then(() => { state.hindLaeuft = false; if (typeof update3d === 'function') update3d(); })
-        .catch(() => { state.hindLaeuft = false; });
-    }
-    return;
-  }
+  if (!state.hindAll) { hindernisseHolen(); return; }   // holt und meldet, einmal
   if (!state.hindAll.length || !v.xz || !v.xz.length) return;
   const nah = [];
   for (const h of state.hindAll) {
@@ -11744,22 +11873,20 @@ function showSimHelp() {
       const blockt = location.protocol === 'https:' && !lokal;
       const jetzt = location.host || '(Datei)';
       const rahmen = blockt
-        ? 'background:#4a1111;border:1px solid #a33;'
-        : 'background:#12361b;border:1px solid #3a7;';
-      return `<div style="${rahmen}border-radius:8px;padding:10px 12px;margin:10px 0">
-        <b>Zuerst: Wie ist diese Seite ge\u00f6ffnet?</b><br>
-        Die Lagedaten kommen \u00fcber eine <b>einfache (http-)Verbindung</b> von der Br\u00fccke.
-        Eine \u00fcber <b>https</b> geladene Seite \u2013 also alles von <b>github.io</b> \u2013
-        darf eine solche Verbindung nicht aufbauen. Der Browser unterbindet sie <b>ohne
-        Meldung</b>, und die Simulation bleibt still, obwohl die Br\u00fccke Pakete z\u00e4hlt.
+        ? 'background:#4a1111;border:1px solid #d08080;color:#ffdede;'
+        : 'background:#12361b;border:1px solid #7fc79a;color:#d8f5e3;';
+      return `<div style="${rahmen}border-radius:8px;padding:9px 11px;margin:9px 0;font-size:12.5px;line-height:1.45">
+        <b>Wie ist diese Seite ge\u00f6ffnet?</b><br>
+        Die Lagedaten kommen \u00fcber <b>http</b>. Eine \u00fcber <b>https</b> geladene Seite
+        \u2013 also alles von <b>github.io</b> \u2013 darf das nicht, und der Browser blockt es
+        <b>ohne Meldung</b>: die Br\u00fccke z\u00e4hlt Pakete, die App bleibt still.
         <br><br>
-        Die Seite muss deshalb <b>von der Br\u00fccke selbst</b> kommen:
-        <b>http://&lt;Adresse des Br\u00fccken-Rechners&gt;:49003</b>, zum Beispiel
-        <b>http://192.168.178.66:49003</b> \u2013 die <b>interne</b> Adresse des Rechners, auf
-        dem die Br\u00fccke l\u00e4uft, nicht die des Simulator-Rechners.
+        Richtig ist <b>http://&lt;Br\u00fccken-Rechner&gt;:49003</b>, z.\u202fB.
+        <b>http://192.168.178.66:49003</b> \u2013 die Adresse des Rechners mit der <b>Br\u00fccke</b>,
+        nicht die des Simulators.
         <br><br>
-        Diese Seite l\u00e4uft gerade auf <b>${jetzt}</b> \u2013 ${blockt
-          ? '<b>so kann es nicht gehen.</b> Die Br\u00fccke im Browser aufrufen und von dort aus arbeiten.'
+        Jetzt: <b>${jetzt}</b> \u2013 ${blockt
+          ? '<b>so geht es nicht.</b> Die Seite \u00fcber die Br\u00fccke aufrufen.'
           : '<b>das passt.</b>'}
       </div>`;
     })()}
@@ -11911,7 +12038,14 @@ function setSimMode(on) {
     const es = new EventSource(FS2FF_BRIDGE_URL);
     es.addEventListener('gps', (e) => { try { onSimGps(JSON.parse(e.data)); } catch (err) {} });
     es.addEventListener('att', (e) => { try { onSimAtt(JSON.parse(e.data)); } catch (err) {} });
-    es.onerror = () => setStatus('Simulation: keine Verbindung zur Brücke auf diesem Gerät. Bitte fs2ff-bridge.py starten.', true);
+    /* Frueher stand hier eine Statusmeldung. EventSource meldet aber bei jedem
+       Wiederholversuch erneut einen Fehler, und die Meldung sprang dem Piloten
+       auch dann ins Bild, wenn er gerade ganz andere Haken setzte - etwa den
+       3-Grad-Sinkflug, der mit der Bruecke nichts zu tun hat. Der Zustand der
+       Simulation steht ohnehin in der Simulationsanzeige; hier bleibt es bei
+       einem Eintrag in der Konsole. */
+    es.onerror = () => { if (!state.sim.fehlerGemeldet) { state.sim.fehlerGemeldet = true;
+      console.warn('Simulation: keine Verbindung zur Bruecke', FS2FF_BRIDGE_URL); } };
     state.sim.es = es;
     state.sim.on = true;
     state.sim.gotAt = 0;
@@ -13095,10 +13229,8 @@ function init() {
     flyObst.addEventListener('change', () => {
       state.hindOn = flyObst.checked;
       localStorage.setItem('querschnitt.hindOn', state.hindOn ? '1' : '0');
-      if (state.hindOn && !localStorage.getItem('querschnitt.oaKey')) {
-        setStatus('Hindernisse brauchen den openAIP-Schl\u00fcssel. Ohne ihn bleibt die Ebene leer.', true);
-      }
-      if (view3d.THREE) update3d();
+      if (state.hindOn) hindernisseHolen();
+      else if (view3d.THREE) update3d();
     });
   }
   const flyIfr = document.getElementById('flyIfr');
