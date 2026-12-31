@@ -6447,10 +6447,10 @@ function buildTrack(T, planKm) {
   v.trackGroup = new T.Group();
   const pts = v.xz.map((p) => new T.Vector3(p.x, planKm * V3_VEX, p.z));
   const curve = new T.CatmullRomCurve3(pts);
-  const tube = new T.Mesh(new T.TubeGeometry(curve, Math.min(1200, pts.length * 4), 0.03, 6, false), new T.MeshBasicMaterial({ color: 0xe040fb, transparent: true, opacity: 0.6, depthWrite: false }));
+  const tube = new T.Mesh(new T.TubeGeometry(curve, Math.min(1200, pts.length * 4), 0.01, 6, false), new T.MeshBasicMaterial({ color: 0xe040fb, transparent: true, opacity: 0.6, depthWrite: false }));
   v.trackGroup.add(tube);
   // In der Übersicht wäre der Flugweg nur ein Haar: dort eine breite Linie, die auch vor Bergen sichtbar bleibt
-  v.trackWide = new T.Mesh(new T.TubeGeometry(curve, Math.min(600, pts.length), Math.max(0.15, v.extent.size * 0.004), 6, false), new T.MeshBasicMaterial({ color: 0xe040fb, depthTest: false }));
+  v.trackWide = new T.Mesh(new T.TubeGeometry(curve, Math.min(600, pts.length), Math.max(0.05, v.extent.size * 0.00133), 6, false), new T.MeshBasicMaterial({ color: 0xe040fb, depthTest: false }));
   v.trackWide.renderOrder = 5;
   v.trackGroup.add(v.trackWide);
   // Die Lotlinien an den Wegpunkten sind raus (31.12.2026). Sie standen als zwei
