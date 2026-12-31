@@ -406,6 +406,9 @@
     .rpp-label { color: #c20000; font-weight: 700; font-size: 10.5px; }
     /* IFR-Wegpunkte: Vierzack wie auf der Streckenkarte, blau abgesetzt von den VFR-Dreiecken */
     .ifrwp-label { color: #1a3fa0; font-weight: 700; font-size: 10px; }
+    .hind-label { color: #8a4b00; font-weight: 700; font-size: 10px; background: rgba(255,255,255,.82);
+      border: 0; border-radius: 3px; padding: 0 3px; box-shadow: none; }
+    .hind-ico { background: none; border: 0; }
     .ifrwp-ico { background: none; border: 0; }
     /* Kurs, Fahrt und Höhe am GPS-Symbol - gelb wie das Symbol selbst */
     .gps-label { color: #111; background: #ffeb3b; border: 1px solid #c9b400; border-radius: 3px;
@@ -832,6 +835,7 @@
       <label><input id="navOn" type="checkbox"> <span>IFR-Navaids <small>VOR/NDB, braucht openAIP-Schlüssel</small></span></label>
       <label data-v="map"><input id="gaforOn" type="checkbox"> <span>GAFOR-Routen</span></label>
       <label data-v="map" id="ntRow" style="display:none"><input id="notamOn" type="checkbox"> <span>NOTAMs der Strecke <small>notambriefing.com, mit kostenloser Anmeldung, nur heute (UTC)</small></span></label>
+      <label data-v="map"><input id="hindMapOn" type="checkbox"> <span>Hindernisse <small>Masten, Türme, Windräder aus openAIP – ab Zoom 10, braucht den openAIP-Schlüssel</small></span></label>
       <label data-v="map"><input id="wcOn" type="checkbox"> <span>Webcams</span></label>
       <label data-v="map"><input id="radarOn" type="checkbox"> <span>Regenradar <small>RainViewer und ICON-D2 bis +6 h, abspielbar</small></span></label>
       <label data-v="map"><input id="rainMapOn" type="checkbox"> <span>Niederschlag-Vorhersage <small>ICON-D2</small></span></label>
@@ -2667,6 +2671,7 @@ function showTokens(tokens) {
   drawNavaids();
   drawMeldePkte();
   drawIfrWp();
+  drawHindernisse();
   drawPlatzrunden();
 }
 
@@ -4629,6 +4634,65 @@ function ifrWpToken(w) {
   ptNames[tok] = cleanName(w[0]);
   return tok;
 }
+/* Hindernisse auf der Karte. Anders als in der 3D-Sicht, die nur den Korridor
+   von 8 km zeigt, steht hier alles im Bildausschnitt - das ist beim Planen das
+   Nuetzlichere und sagt zugleich, ob ueberhaupt Daten da sind.
+   Zoom 10 als Schwelle: darunter waeren es in Deutschland Tausende Punkte. */
+const HIND_ZOOM = 10, HIND_KARTE_MAX = 400;
+let HIND_ICO = {};
+function hindIcon(typ) {
+  const wind = typ === 3;
+  const k = wind ? 'w' : 'm';
+  if (!HIND_ICO[k]) {
+    // Mast/Turm: Dreieck auf einem Fuss. Windrad: Kreis mit drei Fluegeln.
+    const html = wind
+      ? `<svg width="14" height="14" viewBox="0 0 14 14"><g stroke="#fff" stroke-width="2.4" fill="none">`
+        + `<path d="M7 7V2M7 7l4.3 2.5M7 7L2.7 9.5"/></g>`
+        + `<g stroke="#f5f5f5" stroke-width="1.2" fill="none"><path d="M7 7V2M7 7l4.3 2.5M7 7L2.7 9.5"/></g>`
+        + `<circle cx="7" cy="7" r="1.6" fill="#fff"/></svg>`
+      : `<svg width="14" height="14" viewBox="0 0 14 14">`
+        + `<path d="M7 1.6L11.4 11.4H2.6Z" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/>`
+        + `<path d="M7 1.6L11.4 11.4H2.6Z" fill="none" stroke="#e08a00" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+    HIND_ICO[k] = L.divIcon({ className: 'hind-ico', iconSize: [14, 14], iconAnchor: [7, 11], html });
+  }
+  return HIND_ICO[k];
+}
+
+function drawHindernisse() {
+  if (!state.map) return;
+  if (!state.hindMapLayer) state.hindMapLayer = L.layerGroup().addTo(state.map);
+  state.hindMapLayer.clearLayers();
+  if (!state.hindMapOn) return;
+  if (state.map.getZoom() < HIND_ZOOM) return;
+  if (!state.hindAll) {
+    if (!state.hindVersucht) hindernisseHolen().then(() => drawHindernisse()).catch(() => {});
+    return;
+  }
+  const b = state.map.getBounds().pad(0.1);
+  // Die hoechsten zuerst, damit beim Deckel nicht die wichtigen wegfallen
+  const liste = state.hindAll.filter((h) => b.contains([h.lat, h.lon]))
+    .sort((a, c) => (c.hoeheM || 0) - (a.hoeheM || 0)).slice(0, HIND_KARTE_MAX);
+  const zoom = state.map.getZoom();
+  for (const h of liste) {
+    const ft = h.hoeheM !== null ? Math.round((h.hoeheM * 3.28084) / 10) * 10 : null;
+    const unsicher = h.elevM === null;
+    const was = HIND_TYP[h.typ] || 'Hindernis';
+    const m = L.marker([h.lat, h.lon], { icon: hindIcon(h.typ), interactive: false, keyboard: false, zIndexOffset: 30 })
+      .addTo(state.hindMapLayer);
+    if (zoom >= 12 && ft !== null) {
+      m.bindTooltip(`${unsicher ? 'ca. ' : ''}${ft} ft`, { permanent: true, direction: 'right', className: 'hind-label', offset: [8, 0] });
+    }
+    L.circleMarker([h.lat, h.lon], { renderer: state.pointRenderer, radius: 12, stroke: false, fillOpacity: 0 })
+      .bindTooltip(`${escHtml(h.name || was)} \u00b7 ${was}`
+        + (ft !== null ? ` \u00b7 ${unsicher ? 'ca. ' : ''}${ft} ft \u00fcber Grund` : '')
+        + (h.elevM !== null ? ` \u00b7 Spitze ${Math.round(h.elevM * 3.28084)} ft MSL` : ''))
+      .addTo(state.hindMapLayer);
+  }
+  if (liste.length >= HIND_KARTE_MAX) {
+    setStatus(`Hindernisse: nur die ${HIND_KARTE_MAX} h\u00f6chsten im Ausschnitt gezeigt \u2013 n\u00e4her heranzoomen.`);
+  }
+}
+
 function drawIfrWp() {
   if (!state.map) return;
   if (!state.ifrWpLayer) state.ifrWpLayer = L.layerGroup().addTo(state.map);
@@ -6457,39 +6521,40 @@ function setTerrainTexture(on) {
    Positionslichter - so liest man die Querneigung auch von hinten sofort ab. */
 function makePlane3d(T) {
   const g = new T.Group();
-  const white = new T.MeshLambertMaterial({ color: 0xf7f9fc, emissive: 0x9aa4b4 });
-  const red = new T.MeshLambertMaterial({ color: 0xd32f2f, emissive: 0x5e1212 });
-  const links = new T.MeshLambertMaterial({ color: 0xff2d2d, emissive: 0xa01010 });
-  const rechts = new T.MeshLambertMaterial({ color: 0x25e05a, emissive: 0x0d6b28 });
-  const S = 1.55;                       // alles etwas groesser als vorher
-  const body = new T.Mesh(new T.CylinderGeometry(0.009 * S, 0.006 * S, 0.1 * S, 12), white);
-  body.rotation.x = Math.PI / 2;
-  g.add(body);
-  const nose = new T.Mesh(new T.SphereGeometry(0.009 * S, 12, 8), white);
-  nose.position.z = 0.05 * S;
-  g.add(nose);
-  const wing = new T.Mesh(new T.BoxGeometry(0.12 * S, 0.0028 * S, 0.024 * S), red);
-  wing.position.z = -0.005 * S;
-  g.add(wing);
-  // Fluegelenden als Positionslichter: links rot, rechts gruen
-  for (const [x, mat] of [[-0.06 * S, links], [0.06 * S, rechts]]) {
-    const tip = new T.Mesh(new T.BoxGeometry(0.009 * S, 0.006 * S, 0.024 * S), mat);
-    tip.position.set(x, 0, -0.005 * S);
-    g.add(tip);
+  /* Dunkle Silhouette nach der Vorlage: von vorn und hinten eine durchgehende
+     Flaeche, lange gerade Fluegel, Spinner in der Mitte. Unbeleuchtetes
+     Material, damit die Form immer gleich bleibt und nicht je nach Sonnenstand
+     ausfranst - ein Umriss liest sich schneller als ein schattiertes Modell.
+     Deutlich kleiner als die Fassung davor (Spannweite 90 statt 186 m). */
+  const S = 0.75;                          // kleiner als das urspruengliche Modell
+  const dunkel = new T.MeshBasicMaterial({ color: 0x14181f });
+  const kante = new T.MeshBasicMaterial({ color: 0x6b7686 });   // schmaler heller Saum
+  const add = (geo, mat, x, y, z, rx) => {
+    const m = new T.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    if (rx) m.rotation.x = rx;
+    g.add(m);
+    return m;
+  };
+  // Rumpf
+  add(new T.CylinderGeometry(0.0075 * S, 0.0045 * S, 0.105 * S, 10), dunkel, 0, 0, 0, Math.PI / 2);
+  // Spinner und Nabe
+  add(new T.SphereGeometry(0.0085 * S, 10, 8), dunkel, 0, 0, 0.052 * S);
+  // Fluegel: lang, gerade, duenn - das Erkennungsmerkmal der Vorlage
+  add(new T.BoxGeometry(0.12 * S, 0.0022 * S, 0.017 * S), dunkel, 0, -0.001 * S, -0.004 * S);
+  // Fluegelwurzel etwas tiefer, wie bei einem Tiefdecker
+  add(new T.BoxGeometry(0.03 * S, 0.004 * S, 0.022 * S), dunkel, 0, -0.002 * S, -0.004 * S);
+  // Hoehenleitwerk und Seitenleitwerk
+  add(new T.BoxGeometry(0.046 * S, 0.0022 * S, 0.013 * S), dunkel, 0, 0, -0.046 * S);
+  add(new T.BoxGeometry(0.0025 * S, 0.019 * S, 0.014 * S), dunkel, 0, 0.0095 * S, -0.046 * S);
+  // Schmaler heller Saum an den Fluegelenden: haelt den Umriss auch vor dunklem
+  // Gelaende sichtbar, ohne die Silhouette aufzuhellen.
+  for (const x of [-0.059 * S, 0.059 * S]) {
+    add(new T.BoxGeometry(0.004 * S, 0.0026 * S, 0.017 * S), kante, x, -0.001 * S, -0.004 * S);
   }
-  const tail = new T.Mesh(new T.BoxGeometry(0.052 * S, 0.0028 * S, 0.016 * S), red);
-  tail.position.z = -0.045 * S;
-  g.add(tail);
-  // Seitenleitwerk: hoeher und dicker, es traegt von hinten die Silhouette
-  const fin = new T.Mesh(new T.BoxGeometry(0.0035 * S, 0.034 * S, 0.020 * S), red);
-  fin.position.set(0, 0.017 * S, -0.045 * S);
-  g.add(fin);
-  // Weisse Kappe oben auf dem Leitwerk: der Punkt, den man von hinten zuerst findet
-  const kappe = new T.Mesh(new T.BoxGeometry(0.010 * S, 0.005 * S, 0.014 * S), white);
-  kappe.position.set(0, 0.035 * S, -0.045 * S);
-  g.add(kappe);
   return g;
 }
+
 
 // Strecke auf Plan-Höhe mit Lotlinien zu den Wegpunkten
 function buildTrack(T, planKm) {
@@ -8268,12 +8333,21 @@ function parseHind(o) {
 /* Welche Laender beruehrt die Strecke? Nur deren Hindernisse werden geholt -
    alle acht Laender auf einmal waeren ein Vielfaches an Daten ohne Nutzen. */
 function hindLaender() {
-  const sm = (state.route && state.route.samples) || [];
   const out = new Set();
-  for (const p of sm) {
+  const drin = (lat, lon) => {
     for (const [c, b] of Object.entries(AS_COUNTRY_BOX)) {
-      if (p.lat >= b[0] - 0.3 && p.lat <= b[1] + 0.3 && p.lon >= b[2] - 0.3 && p.lon <= b[3] + 0.3) out.add(c);
+      if (lat >= b[0] - 0.3 && lat <= b[1] + 0.3 && lon >= b[2] - 0.3 && lon <= b[3] + 0.3) out.add(c);
     }
+  };
+  const sm = (state.route && state.route.samples) || [];
+  for (const p of sm) drin(p.lat, p.lon);
+  /* Ohne Strecke: der Kartenausschnitt. Auf der Karte will man die Masten auch
+     sehen, bevor eine Route steht - sonst meldete die Ebene "erst eine Strecke
+     anlegen", obwohl der Platz schon auf dem Schirm liegt. */
+  if (!out.size && state.map) {
+    const b = state.map.getBounds();
+    const s0 = b.getSouth(), n0 = b.getNorth(), w0 = b.getWest(), e0 = b.getEast();
+    for (const lat of [s0, (s0 + n0) / 2, n0]) for (const lon of [w0, (w0 + e0) / 2, e0]) drin(lat, lon);
   }
   return [...out];
 }
@@ -8328,9 +8402,15 @@ async function loadHindernisse(net = false) {
    abgelehnter Anfrage und bei leerem Ergebnis sah alles gleich aus - naemlich
    so, als gaebe es dort keine Hindernisse. Genau das ist die gefaehrlichste
    Auskunft, die diese Ebene geben kann. */
+/* state.hindVersucht verhindert die Endlosschleife: drawHindernisse() und
+   addHindernisse3d() rufen hier an, wenn noch nichts geladen ist. Gibt der
+   Versuch auf - kein Schluessel, Ablehnung, Netzfehler -, bleibt hindAll leer,
+   und ohne diesen Merker riefen sich beide sofort wieder gegenseitig auf.
+   Ein erneutes Setzen des Hakens loescht den Merker und versucht es wieder. */
 async function hindernisseHolen() {
   if (state.hindLaeuft) return;
   state.hindLaeuft = true;
+  state.hindVersucht = true;
   try {
     const r = await loadHindernisse(true);
     if (r.art === 'keine-route') { setStatus('Hindernisse: erst eine Strecke anlegen.', true); return; }
@@ -8376,7 +8456,7 @@ function hindNahCount() {
 function addHindernisse3d(T, parent) {
   const v = view3d;
   if (state.hindOn === false) return;
-  if (!state.hindAll) { hindernisseHolen(); return; }   // holt und meldet, einmal
+  if (!state.hindAll) { if (!state.hindVersucht) hindernisseHolen(); return; }   // holt und meldet, einmal
   if (!state.hindAll.length || !v.xz || !v.xz.length) return;
   const nah = [];
   for (const h of state.hindAll) {
@@ -13409,6 +13489,24 @@ function init() {
   }
   // IFR-Verfahren (Anflüge, später SID und STAR) in der 3D-Sicht
   state.ifrOn = localStorage.getItem('querschnitt.ifrOn') !== '0';
+  const hindMapCb = document.getElementById('hindMapOn');
+  if (hindMapCb) {
+    state.hindMapOn = localStorage.getItem('querschnitt.hindMapOn') === '1';
+    hindMapCb.checked = state.hindMapOn;
+    hindMapCb.addEventListener('change', () => {
+      state.hindMapOn = hindMapCb.checked;
+      localStorage.setItem('querschnitt.hindMapOn', state.hindMapOn ? '1' : '0');
+      if (state.hindMapOn) {
+        state.hindVersucht = false;          // auf ausdruecklichen Wunsch neu versuchen
+        if (state.map && state.map.getZoom() < HIND_ZOOM) {
+          setStatus(`Hindernisse erscheinen ab Zoom ${HIND_ZOOM} \u2013 n\u00e4her heranzoomen.`);
+        }
+        hindernisseHolen().then(() => drawHindernisse()).catch(() => {});
+      } else {
+        drawHindernisse();
+      }
+    });
+  }
   const flyObst = document.getElementById('flyObst');
   if (flyObst) {
     state.hindOn = localStorage.getItem('querschnitt.hindOn') === '1';
@@ -13416,7 +13514,7 @@ function init() {
     flyObst.addEventListener('change', () => {
       state.hindOn = flyObst.checked;
       localStorage.setItem('querschnitt.hindOn', state.hindOn ? '1' : '0');
-      if (state.hindOn) hindernisseHolen();
+      if (state.hindOn) { state.hindVersucht = false; hindernisseHolen(); }
       else if (view3d.THREE) update3d();
     });
   }
@@ -13435,6 +13533,19 @@ function init() {
   flyCloud.addEventListener('change', () => {
     state.cloudOn = flyCloud.checked;
     localStorage.setItem('querschnitt.cloudOn', state.cloudOn ? '1' : '0');
+    /* Die 3D-Sicht laeuft ohne Wetter - Gelaende, Lufthaeume, Plaetze und der
+       Sinkflug brauchen es nicht. Wolken brauchen es sehr wohl. Wer den Haken
+       setzt und noch kein Wetter hat, bekommt es deshalb hier angeboten,
+       statt vor einer leeren Wolkenebene zu sitzen und zu raten, woran es liegt. */
+    if (state.cloudOn && !wxHier() && !state.net.busy) {
+      if (!navigator.onLine) {
+        setStatus('Wolken brauchen das Wetterpaket \u2013 daf\u00fcr ist eine Internetverbindung n\u00f6tig.', true);
+      } else {
+        askChoice('Wolken brauchen das Wetterpaket. Jetzt laden?',
+          [{ value: 'ja', label: 'Wetter laden', hint: `rund ${PACK_MB} MB`, primary: true }], 'Sp\u00e4ter')
+          .then((a) => { if (a === 'ja') loadOnline('fertig').then(() => { if (view3d.THREE) update3d(); drawSection(); }); });
+      }
+    }
     if (view3d.THREE) update3d();
   });
   // Orte & Flugplätze auch in der Synthetic Vision zeigen, die Wahl wird gemerkt
