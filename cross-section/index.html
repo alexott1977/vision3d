@@ -156,6 +156,8 @@
     #fsPlay button { border: 1px solid #5a74b4; background: #1b2847; color: #fff; border-radius: 8px;
       padding: 4px 9px; font-size: 13px; cursor: pointer; white-space: nowrap; }
     #fsPlay button.an { background: #2f6b46; border-color: #3fa06a; }
+    #fsPlay button:disabled { opacity: .4; cursor: default; }
+    #fsPlay #fsWxBack, #fsPlay #fsWxFwd { padding: 4px 7px; font-size: 12px; }
     #fsPlay .zt { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
     #fsPlay .zlab { opacity: .72; font-weight: 400; }
     .fsview { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; margin: 0 !important; max-width: none !important; border: 0 !important; border-radius: 0 !important; z-index: 9000 !important; background: #070d1c; }
@@ -743,7 +745,9 @@
 
 <div id="fsPlay" role="group" aria-label="Abspielen im Vollbild">
   <button id="fsPlayRoute" type="button" title="Die Strecke abfliegen">▶ Strecke</button>
+  <button id="fsWxBack" type="button" title="Einen Zeitschritt zurück" aria-label="Einen Zeitschritt zurück">⏴</button>
   <button id="fsPlayWx" type="button" title="Die Wettervorhersage im Zeitverlauf abspielen">▶ Wetter</button>
+  <button id="fsWxFwd" type="button" title="Einen Zeitschritt vor" aria-label="Einen Zeitschritt vor">⏵</button>
   <span class="zt"><span class="zlab">Wetter</span> <span id="fsZWx">–</span></span>
   <span class="zt"><span class="zlab">an Bord</span> <span id="fsZBord">–</span></span>
 </div>
@@ -12628,10 +12632,17 @@ function fsWxBtn() {
   return document.getElementById(document.body.dataset.view === 'xs' ? 'timePlay' : 'playRain');
 }
 const fsZ = (ms) => new Date(ms).toLocaleTimeString('de-DE', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' }) + 'Z';
+/* Läuft GPS oder die Simulation, zählt die echte Position - dann hat ein
+   Abspielen nichts mehr zu melden und die ganze Leiste verschwindet. */
+const fsLiveAn = () => !!(state.sim && state.sim.on) || state.gpsWatch !== null;
 function fsPlayUpdate() {
   const bar = document.getElementById('fsPlay');
-  if (!bar || !document.body.classList.contains('fs-active')) return;
+  if (!bar) return;
+  if (fsLiveAn()) { bar.style.display = 'none'; return; }
+  bar.style.display = '';
+  if (!document.body.classList.contains('fs-active')) return;
   const br = document.getElementById('fsPlayRoute'), bw = document.getElementById('fsPlayWx');
+  const zur = document.getElementById('fsWxBack'), vor = document.getElementById('fsWxFwd');
   // Zustand von den echten Knöpfen ablesen, nicht doppelt führen
   const wxB = fsWxBtn();
   br.textContent = view3d.playing ? '❚❚ Strecke' : '▶ Strecke';
@@ -12639,8 +12650,20 @@ function fsPlayUpdate() {
   const wxAn = !!wxB && /Anhalten|❚❚/.test(wxB.textContent);
   bw.textContent = wxAn ? '■ Wetter' : '▶ Wetter';
   bw.classList.toggle('an', wxAn);
-  br.disabled = !state.route || document.body.dataset.view !== '3d';
+  /* Die Strecke abfliegen ergibt nur in der 3D-Sicht einen Sinn: in Karte und
+     Querschnitt bewegt sich dabei nichts, was man sehen wollte. Dort statt
+     dessen schrittweise vor und zurück durch die Vorhersage. */
+  const nur3d = document.body.dataset.view === '3d';
+  br.hidden = !nur3d;
+  zur.hidden = vor.hidden = nur3d;
+  br.disabled = !state.route;
   bw.disabled = !wxB || !hasWx();
+  const m = state.manifest;
+  zur.disabled = vor.disabled = !hasWx() || !m || !m.steps_h;
+  if (m && m.steps_h) {
+    zur.disabled = zur.disabled || state.stepIdx <= firstVisibleStep();
+    vor.disabled = vor.disabled || state.stepIdx >= m.steps_h.length - 1;
+  }
   // Gültigkeitszeit der gezeigten Vorhersage
   const zw = document.getElementById('fsZWx');
   zw.textContent = (state.manifest && state.manifest.steps_h && state.manifest.steps_h[state.stepIdx] != null)
@@ -12662,6 +12685,13 @@ function setupFsPlay() {
   if (!br || !bw) return;
   br.addEventListener('click', () => { const b = document.getElementById('flyPlay'); if (b) b.click(); fsPlayUpdate(); });
   bw.addEventListener('click', () => { const b = fsWxBtn(); if (b) b.click(); fsPlayUpdate(); });
+  const spul = (d) => {
+    if (typeof stopTimePlay === 'function') stopTimePlay();
+    setStep(state.stepIdx + d);
+    fsPlayUpdate();
+  };
+  document.getElementById('fsWxBack').addEventListener('click', () => spul(-1));
+  document.getElementById('fsWxFwd').addEventListener('click', () => spul(1));
   // Eine halbe Sekunde reicht: die Uhr zeigt Minuten
   setInterval(() => { if (document.body.classList.contains('fs-active')) fsPlayUpdate(); }, 500);
 }
