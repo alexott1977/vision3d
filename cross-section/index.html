@@ -158,6 +158,11 @@
     #fsPlay button.an { background: #2f6b46; border-color: #3fa06a; }
     #fsPlay button:disabled { opacity: .4; cursor: default; }
     #fsPlay #fsWxBack, #fsPlay #fsWxFwd { padding: 4px 7px; font-size: 12px; }
+    /* Griff deutlich größer als am Querschnitt: im Vollbild wird mit dem Daumen gezogen,
+       oft im Flug und nicht ruhig. */
+    #fsPlay #fsTime { flex: 1 1 120px; min-width: 90px; max-width: 240px; height: 30px;
+      accent-color: #d06cff; cursor: pointer; }
+    #fsPlay #fsTime:disabled { opacity: .4; cursor: default; }
     #fsPlay .zt { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
     #fsPlay .zlab { opacity: .72; font-weight: 400; }
     .fsview { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; margin: 0 !important; max-width: none !important; border: 0 !important; border-radius: 0 !important; z-index: 9000 !important; background: #070d1c; }
@@ -544,7 +549,14 @@
     .steps button { min-height: 46px; }
     .steps button.on span { color: #dbe7ff; }
     @media (pointer: coarse) { .steps { scrollbar-width: none; } .steps::-webkit-scrollbar { display: none; } }
-    @media (max-width: 699px) { #timeCtl { display: none; } }   /* am Handy genügen die Zeit-Knöpfe */
+    /* Der Zeitstrahl bleibt auch am Handy stehen: mit den Schritt-Knöpfen allein kommt man
+       durch eine lange Vorhersage nicht, man will sie durchfahren. Nur schmaler und mit
+       größerem Griff, damit er sich mit dem Daumen treffen lässt. */
+    @media (max-width: 699px) {
+      #timeCtl { gap: 6px; }
+      #timeCtl input[type=range] { flex: 1 1 90px; height: 26px; }
+      #timeCtl #timeInfo { font-size: 11px; }
+    }
     .seg { display: flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); }
     .seg button, html.light .seg button:not([aria-pressed=true]) { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 6px 4px; border: 0; border-radius: 0; background: transparent; color: var(--text); font-size: 13px; font-weight: 600; }
     .seg button + button { border-left: 1px solid var(--line); }
@@ -748,6 +760,7 @@
   <button id="fsWxBack" type="button" title="Einen Zeitschritt zurück" aria-label="Einen Zeitschritt zurück">⏴</button>
   <button id="fsPlayWx" type="button" title="Die Wettervorhersage im Zeitverlauf abspielen">▶ Wetter</button>
   <button id="fsWxFwd" type="button" title="Einen Zeitschritt vor" aria-label="Einen Zeitschritt vor">⏵</button>
+  <input id="fsTime" type="range" min="0" max="0" step="1" value="0" title="Durch die Vorhersage fahren" aria-label="Vorhersagezeit (Zeitstrahl)">
   <span class="zt"><span class="zlab">Wetter</span> <span id="fsZWx">–</span></span>
   <span class="zt"><span class="zlab">an Bord</span> <span id="fsZBord">–</span></span>
 </div>
@@ -12670,10 +12683,19 @@ function fsPlayUpdate() {
   br.disabled = !state.route;
   bw.disabled = !wxB || !hasWx();
   const m = state.manifest;
-  zur.disabled = vor.disabled = !hasWx() || !m || !m.steps_h;
+  const sl = document.getElementById('fsTime');
+  zur.disabled = vor.disabled = sl.disabled = !hasWx() || !m || !m.steps_h;
+  sl.hidden = nur3d;
   if (m && m.steps_h) {
     zur.disabled = zur.disabled || state.stepIdx <= firstVisibleStep();
     vor.disabled = vor.disabled || state.stepIdx >= m.steps_h.length - 1;
+    /* Nicht überschreiben, während der Finger auf dem Griff liegt: sonst springt er
+       unter der Hand zurück, weil dieser Abgleich alle 500 ms läuft. */
+    if (document.activeElement !== sl || !state.fsTimeZieht) {
+      sl.min = String(firstVisibleStep());
+      sl.max = String(m.steps_h.length - 1);
+      sl.value = String(state.stepIdx);
+    }
   }
   // Gültigkeitszeit der gezeigten Vorhersage
   const zw = document.getElementById('fsZWx');
@@ -12703,6 +12725,14 @@ function setupFsPlay() {
   };
   document.getElementById('fsWxBack').addEventListener('click', () => spul(-1));
   document.getElementById('fsWxFwd').addEventListener('click', () => spul(1));
+  const sl = document.getElementById('fsTime');
+  sl.addEventListener('pointerdown', () => { state.fsTimeZieht = true; });
+  for (const ev of ['pointerup', 'pointercancel', 'blur'])
+    sl.addEventListener(ev, () => { state.fsTimeZieht = false; });
+  sl.addEventListener('input', () => {
+    if (typeof stopTimePlay === 'function') stopTimePlay();
+    setStep(Number(sl.value));
+  });
   // Eine halbe Sekunde reicht: die Uhr zeigt Minuten
   setInterval(() => { if (document.body.classList.contains('fs-active')) fsPlayUpdate(); }, 500);
 }
