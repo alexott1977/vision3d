@@ -5044,9 +5044,21 @@ function countriesFor(box) {
 }
 
 // Luftraum-Bänder im Querschnitt: von Untergrenze bis Obergrenze, nur wo die Route hindurchführt
-function drawAirspaces(ctx, sd, xOf, yOf, samples, planM) {   // nur Balken auf der Plan-Linie, Flächen würden das Wetter verdecken
+/* Lufträume höhengetreu: jeder Luftraum wird als Kasten gezeichnet, dessen
+   Ober- und Unterkante den echten Grenzen folgen. So sieht man auch, was
+   ÜBER und UNTER der Plan-Höhe liegt - vorher gab es nur einen Balken auf der
+   Fluglinie, also allein die Lufträume, die man auf dieser Höhe durchfliegt.
+   Gezeichnet wird nur ein dünner Umriss mit sehr schwacher Füllung: eine volle
+   Fläche würde Wolken, Nullgradgrenze und Gelände verdecken, und genau darum
+   war es ursprünglich der Balken. Durchgezogen und kräftiger ist der Kasten,
+   den die Plan-Höhe wirklich schneidet, gestrichelt die anderen. */
+const AS_FILL = 0.07;          // Füllung: gerade sichtbar, verdeckt nichts
+const AS_LABEL_MIN_H = 17;     // darunter passt kein Name in den Kasten
+const AS_LABEL_MIN_W = 34;
+function drawAirspaces(ctx, sd, xOf, yOf, samples, planM) {
   const hits = asRouteHits();
   const onPlan = [], labels = [], bars = [];   // Namen, die sich überdecken, entfallen
+  const kasten = [];                            // Namen an den Kastenoberkanten
   ctx.save();
   ctx.font = '600 10px system-ui, sans-serif';
   ctx.textAlign = 'center';
@@ -5070,6 +5082,43 @@ function drawAirspaces(ctx, sd, xOf, yOf, samples, planM) {   // nur Balken auf 
       const onRun = Number.isFinite(planM) && r.some((j) => planM >= lowAt(j) && planM <= highAt(j));
       state.asBands.push({ a, poly, onRun });
       if (onRun) conflict = true;
+
+      // Der höhengetreue Kasten
+      const xs = r.map((j) => xOf(samples[j].s));
+      const yTop = r.map((j) => yOf(highAt(j)));
+      // Unterkante nicht unter das Gelände ziehen - dort wird ohnehin nicht
+      // geflogen, und der Strich liefe sonst quer durch den Berg.
+      const yBot = r.map((j) => yOf(Math.max(lowAt(j), sd.terrain[j])));
+      const bw = xs[xs.length - 1] - xs[0];
+      if (bw >= 3) {
+        ctx.beginPath();
+        ctx.moveTo(xs[0], yTop[0]);
+        for (let k = 1; k < xs.length; k++) ctx.lineTo(xs[k], yTop[k]);
+        for (let k = xs.length - 1; k >= 0; k--) ctx.lineTo(xs[k], yBot[k]);
+        ctx.closePath();
+        ctx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${AS_FILL})`;
+        ctx.fill();
+        ctx.save();
+        ctx.setLineDash(onRun ? [] : [4, 3]);
+        ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},0.9)`;
+        ctx.lineWidth = onRun ? 1.8 : 1.1;
+        ctx.stroke();
+        ctx.restore();
+        // Name an die Oberkante, wenn der Kasten hoch und breit genug ist
+        const km = (r.length - 1) >> 1;
+        const hBox = yBot[km] - yTop[km];
+        if (hBox >= AS_LABEL_MIN_H && bw >= AS_LABEL_MIN_W) {
+          const kl = a.cls === 7 ? 'gesperrt' : AS_CLASS_NAME[a.cls];
+          const roh = kl ? `${a.name} (${kl})` : a.name;
+          const label = roh.length > 26 ? `${roh.slice(0, 25)}…` : roh;
+          const hw = ctx.measureText(label).width / 2 + 3;
+          const lx = clamp(xs[km], xs[0] + hw, xs[xs.length - 1] - hw);
+          const ly = yTop[km] + 11;
+          if (!kasten.some((l) => Math.abs(l.x - lx) < l.hw + hw && Math.abs(l.y - ly) < 11)) {
+            kasten.push({ t: label, x: lx, y: ly, hw });
+          }
+        }
+      }
       {   // antippen und 1 Sekunde drücken zeigen auch die Lufträume in anderen Höhen
         const y = yOf(planM);
         for (let k = 0, from = -1; onRun && k <= r.length; k++) {
@@ -5087,6 +5136,9 @@ function drawAirspaces(ctx, sd, xOf, yOf, samples, planM) {   // nur Balken auf 
     }
     if (conflict) onPlan.push(a);
   }
+  // Erst die Kastennamen, dann die Balken auf der Fluglinie: der Balken ist
+  // das Dringende und soll obenauf liegen.
+  for (const l of kasten) haloText(ctx, l.t, l.x, l.y, '#000', '600 10px system-ui, sans-serif');
   for (const [t, x, y] of bars) haloText(ctx, t, x, y, '#000', '600 10px system-ui, sans-serif');
   ctx.restore();
   state.asOnPlan = onPlan;
@@ -9662,7 +9714,7 @@ function renderLegend(sd) {
   }
   if (state.layer === 'over') {
     const below = rows.splice(0);
-    if (state.asOn !== false) below.unshift(row('<i class="okt" style="background:rgb(255,150,40)"></i>', 'Balken auf der Fluglinie: Luftraum auf deiner Plan-Höhe. Lufträume in anderen Höhen: 1 Sekunde auf die Stelle drücken'));
+    if (state.asOn !== false) below.unshift(row('<i class="okt" style="background:rgb(255,150,40)"></i>', 'Kästen: Lufträume höhengetreu, auch über und unter dir – durchgezogen, was deine Plan-Höhe schneidet, gestrichelt der Rest. Balken auf der Fluglinie: Luftraum auf deiner Plan-Höhe. Einzelheiten: antippen oder 1 Sekunde drücken'));
     const okt = (c, t) => row(`<i class="okt" style="background:${rgb(c)}"></i>`, t);
     rows.push(okt(OV_SKY, '<b>CLR</b> wolkenfrei'), ...OV_OKTA.slice().reverse().map((o) => okt(o[1], `<b>${o[2]}</b> ${o[3]}`)));
     rows.push(okt(OV_ICE[ICE_MOD], '<b>MOD</b> mäßige Vereisung'), okt(OV_ICE[ICE_SEV], '<b>SEV</b> starke Vereisung'), okt(OV_ICE[ICE_SLD], '<b>SLD</b> gefrierender Regen, große Tropfen: gefährlichste Vereisung'));
@@ -9671,7 +9723,7 @@ function renderLegend(sd) {
     rows.push(row('', `${sd.clc ? 'Bedeckung je Höhe aus dem Modell ICON-D2. ' : 'Dieses ältere Datenpaket enthält noch keine Wolken je Höhe, die Schichten sind geschätzt. '}Vereisung ist aus Wolken, Wolkenwasser, Feuchte und Temperatur geschätzt, nicht das amtliche ADWICE-Produkt des DWD.`), ...below);
   } else {
     const below = rows.splice(0), sw = (c) => `<i class="wxsw" style="background:${c}"></i>`;
-    if (state.asOn !== false) below.unshift(row('<i class="okt" style="background:rgb(255,150,40)"></i>', 'Balken auf der Fluglinie: Luftraum auf deiner Plan-Höhe'));
+    if (state.asOn !== false) below.unshift(row('<i class="okt" style="background:rgb(255,150,40)"></i>', 'Kästen: Lufträume höhengetreu, auch über und unter dir. Balken auf der Fluglinie: Luftraum auf deiner Plan-Höhe'));
     rows.push(row(sw('linear-gradient(#fff,#8d99ad)'), 'Wolken: Der weiße Anteil entspricht etwa der Bedeckung (2/8 = ein Viertel der Fläche, 8/8 = geschlossen). Je dicker und wasserreicher, desto dunkler die Unterseite'));
     rows.push(row('', '<b>FEW</b> 1–2/8, <b>SCT</b> 3–4/8, <b>BKN</b> 5–7/8, <b>OVC</b> 8/8, dahinter Unter- und Obergrenze in ft über dem Meer'));
     rows.push(row(sw('#1c4296'), 'Regen: je dichter die Striche, desto mehr mm/h. Sie neigen sich mit dem Wind entlang der Strecke'));
