@@ -8219,6 +8219,14 @@ function addPrecip3d(T, sd, parent) {
 
    Darstellung zur Lagebeurteilung, damit man sieht, wo der Instrumentenverkehr herunterkommt.
    Keine Navigationsgrundlage: dafuer gelten die Anflugkarten des Luftfahrthandbuchs. */
+/* Diese Punkte bekommen kein Schild. Sie fehlen in der OpenNav-Wegpunktliste, stehen aber
+   in der amtlichen Verfahrenstabelle; auf Wunsch sind nur ihre Namen ausgeblendet. Linien,
+   Hoehen und Lote bleiben unberuehrt - sonst waere der dargestellte Gleitpfad falsch:
+   ohne TUXNE und JA240 wuerde die ILS 24 statt 4 NM eben und dann 2,96 Grad als
+   durchgehende 1,78 Grad erscheinen, ohne FIMPE die RNP 06 statt 3,03 als 1,81 Grad,
+   und der Fehlanflug schrumpfte von 5,8 NM hinaus und 4,1 NM zurueck auf einen Sprung
+   von 1,69 NM. */
+const APR_OHNE_SCHILD = new Set(['TUXNE', 'JA240', 'FIMPE', 'JA062']);
 const EDJA_LL = { lat: 47.988822, lon: 10.239483 };
 const EDJA_NAH_KM = 30;          // nur zeichnen, wenn die Strecke so nah an Memmingen vorbeifuehrt
 /* Art des Verfahrens: bestimmt Farbe und Strichlänge. ils und rnp sind die beiden Anflüge.
@@ -8771,8 +8779,10 @@ function addAnfluege3d(T, parent) {
       if (!w.n) continue;            // Zwischenpunkte des Ovals tragen keinen Namen
       const p = toXY(w.lat, w.lon);
       lot.push(p.x, y(w.ft), p.z, p.x, v.groundAt(w.lat, w.lon) * V3_VEX, p.z);
+      // Das Lot steht auch ohne Schild: es zeigt, worueber der Punkt liegt
+      if (APR_OHNE_SCHILD.has(w.n)) continue;
       const hoehe = w.txt != null ? w.txt : `${w.ft}`;
-      // Nur am ersten benannten Punkt steht, zu welchem Verfahren die Linie gehört
+      // Nur am ersten beschrifteten Punkt steht, zu welchem Verfahren die Linie gehört
       schild(erst ? `${w.n} ${hoehe} · ${a.id}` : `${w.n} ${hoehe}`, w.lat, w.lon, w.ft, k.farbe);
       erst = false;
     }
