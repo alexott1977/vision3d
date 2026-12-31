@@ -8194,7 +8194,11 @@ async function loadHindernisse(net = false) {
   if (!laender.length) return { art: 'keine-route' };
   if (!key) return { art: 'kein-schluessel' };
   let verworfen = 0, geladen = 0;
-  const need = net ? laender.filter((c) => !state.hindLand[c]) : [];
+  /* Ein leer abgelegtes Land gilt NICHT als geladen. Sonst merkt sich die App
+     genau das Ergebnis eines Fehlversuchs - ein leeres Feld ist wahr, und das
+     Land wuerde nie wieder geholt. Die Ebene behauptete dann dauerhaft, dort
+     gebe es keine Hindernisse. */
+  const need = net ? laender.filter((c) => !state.hindLand[c] || !state.hindLand[c].length) : [];
   for (const c of need) {
     try {
       const alle = [];
