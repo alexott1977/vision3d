@@ -1906,9 +1906,43 @@ async function weltplatzAnbieten(code) {
    Quelle: OpenStreetMap-Mitwirkende, ODbL. */
 const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 let ausOrteKey = '';   // ausOrte steht oben bei loadPlaces()
+/* Orte ausserhalb des Wettergebiets bleiben auf dem Geraet.
+   Vorher lagen sie nur im Arbeitsspeicher: jedes Neuladen holte sie erneut von
+   Overpass, und ohne Netz gab es sie gar nicht. Jetzt liegen sie in IndexedDB,
+   nach Ausschnitt abgelegt, und werden ohne Netz von dort genommen.
+   Overpass wird per POST gefragt - der Service Worker kann das nicht abfangen,
+   deshalb hier und nicht in sw.js. */
+const AUSORTE_MAX = 12;            // so viele Ausschnitte werden aufbewahrt
+let ausOrteStore = null;           // { reihe: [key], box: { key: [orte] } }
+
+async function ausOrteLaden() {
+  if (ausOrteStore) return ausOrteStore;
+  const g = await kvGet('ausorte').catch(() => null);
+  ausOrteStore = (g && Array.isArray(g.reihe) && g.box) ? g : { reihe: [], box: {} };
+  return ausOrteStore;
+}
+async function ausOrteMerken(key, orte) {
+  const st = await ausOrteLaden();
+  if (!st.box[key]) st.reihe.push(key);
+  st.box[key] = orte;
+  while (st.reihe.length > AUSORTE_MAX) delete st.box[st.reihe.shift()];
+  await kvSet('ausorte', st).catch(() => {});
+}
+// Orte einsetzen, ohne Dubletten - gibt zurueck, wie viele neu dazukamen
+function ausOrteEinsetzen(key, neu) {
+  if (!neu || !neu.length) return 0;
+  const da = new Set((state.places || []).map((p) => `${p.name}|${p.lat.toFixed(2)}`));
+  const frisch = neu.filter((p) => !da.has(`${p.name}|${p.lat.toFixed(2)}`));
+  if (!frisch.length) { ausOrteKey = key; return 0; }
+  ausOrteKey = key;
+  ausOrte = ausOrte.concat(frisch);
+  state.places = (state.places || []).concat(frisch);
+  return frisch.length;
+}
+
 async function ladeAusOrte(route, randKm = 30) {
   const sm = route && route.samples;
-  if (!sm || !sm.length || !navigator.onLine) return 0;
+  if (!sm || !sm.length) return 0;
   if (routeImWx()) return 0;   // innerhalb des Gebiets deckt places.json die Orte ab
   let laMin = 90, laMax = -90, loMin = 180, loMax = -180;
   for (const p of sm) {
@@ -1924,9 +1958,13 @@ async function ladeAusOrte(route, randKm = 30) {
   const key = `${s},${w},${n},${e}`;
   if (key === ausOrteKey) return 0;
   if ((+n - +s) * (+e - +w) > 100) return 0;   // zu großer Ausschnitt: Overpass würde abbrechen
+  if (!state.places || !state.places.length) await loadPlaces();     // sonst ist die Dublettenprüfung blind
+  // Schon einmal geholt? Dann ohne Netz und ohne Wartezeit von der Platte.
+  const st = await ausOrteLaden();
+  if (st.box[key]) return ausOrteEinsetzen(key, st.box[key]);
+  if (!navigator.onLine) return 0;
   const q = `[out:json][timeout:60];node["place"~"^(city|town)$"](${s},${w},${n},${e});out 3000;`;
   try {
-    if (!state.places || !state.places.length) await loadPlaces();   // sonst ist die Dublettenprüfung blind
     const r = await fetch(OVERPASS_URL, { method: 'POST', body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(75000) });
     if (!r.ok) return 0;
     const j = await r.json();
@@ -1940,11 +1978,8 @@ async function ladeAusOrte(route, randKm = 30) {
       da.add(id);
       neu.push({ name, lat: x.lat, lon: x.lon, pop: +(x.tags.population || 0) || (x.tags.place === 'city' ? 50000 : 5000) });
     }
-    if (!neu.length) return 0;
-    ausOrteKey = key;
-    ausOrte = ausOrte.concat(neu);
-    state.places = (state.places || []).concat(neu);
-    return neu.length;
+    await ausOrteMerken(key, neu);     // auch eine leere Antwort merken: dann wird nicht erneut gefragt
+    return ausOrteEinsetzen(key, neu);
   } catch (_) { return 0; }
 }
 
@@ -6418,16 +6453,10 @@ function buildTrack(T, planKm) {
   v.trackWide = new T.Mesh(new T.TubeGeometry(curve, Math.min(600, pts.length), Math.max(0.15, v.extent.size * 0.004), 6, false), new T.MeshBasicMaterial({ color: 0xe040fb, depthTest: false }));
   v.trackWide.renderOrder = 5;
   v.trackGroup.add(v.trackWide);
-  const pillarMat = new T.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.75 });
-  for (const wp of state.route.waypoints) {
-    const xz = toXY(wp.lat, wp.lon);
-    const ground = v.groundAt(wp.lat, wp.lon);
-    const gY = ground * V3_VEX;
-    const h = Math.max(0.01, planKm * V3_VEX - gY);
-    const pillar = new T.Mesh(new T.CylinderGeometry(0.012, 0.012, h, 6), pillarMat);
-    pillar.position.set(xz.x, gY + h / 2, xz.z);
-    v.trackGroup.add(pillar);
-  }
+  // Die Lotlinien an den Wegpunkten sind raus (31.12.2026). Sie standen als zwei
+  // Saeulen vom Boden bis zur Planhoehe im Bild und verdeckten beim 3-Grad-Anflug
+  // gerade die Stelle, auf die es ankommt: den Sinkpfad kurz vor dem Platz.
+  // Wo ein Wegpunkt liegt, zeigen die Schilder und die Strecke selbst.
   v.scene.add(v.trackGroup);
   if (!v.marker) {
     v.marker = makePlane3d(T);
