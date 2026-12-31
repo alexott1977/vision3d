@@ -166,6 +166,7 @@
     /* Meldepunkte: in der 3D-Sicht steht das Schild vor Himmel und Gelände, nicht auf Weiß,
        deshalb ein helleres Rot als auf der Karte. */
     .v3lab.rp { color: #ff5a5a; font-weight: 700; font-size: 11px; }
+    .v3lab.hind { color: #ffb300; font-weight: 600; font-size: 10px; }
     /* Das Dreieck bleibt schwarz wie auf der ICAO-Karte; weißer Saum, damit es vor dunklem
        Gelände und vor dem Himmel steht. Gefüllt = Pflicht, offen = freiwillig. */
     .v3lab .rppsym { color: #000; text-shadow: 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
@@ -801,6 +802,7 @@
         <label><input id="flyCloud" type="checkbox"> Wolken</label>
         <label><input id="flyAs" type="checkbox"> Lufträume</label>
         <label title="Veröffentlichte Instrumentenverfahren, soweit eingebaut. Zur Lagebeurteilung, nicht zur Navigation."><input id="flyIfr" type="checkbox"> IFR-Verfahren</label>
+        <label title="Masten, Türme, Schornsteine, Windräder und große Gebäude aus openAIP, ab 30 m über Grund. Braucht den openAIP-Schlüssel. Keine Seilbahnseile – die führt openAIP nicht."><input id="flyObst" type="checkbox"> Hindernisse</label>
         <label><input id="flyPlaces" type="checkbox" checked> Orte &amp; Plätze</label>
         <label><input id="flyMap" type="checkbox"> Karte/Straßen (online)</label>
         <label title="Mit GPS, Simulation und beim Abspielen: Name, Klasse und Frequenz des nächsten Luftraums"><input id="asWarnOn" type="checkbox"> Luftraumwarnung 2 min vorher</label>
@@ -6730,9 +6732,18 @@ function buildSink3d(T) {
   const matOk = new T.LineBasicMaterial({ color: 0xe25ac0, transparent: true, opacity: 0.9 });
   const matRot = new T.LineBasicMaterial({ color: 0xec4647, transparent: true, opacity: 0.95 });
 
-  // Halbe Breite und Hoehe eines Kastens in Szeneneinheiten (km)
-  const HALB_B = 0.35, HALB_H = 0.2;
+  /* Halbe Breite und Hoehe eines Kastens in Szeneneinheiten (km). Der Tunnel
+     verjuengt sich zum Platz hin: am Sinkflugbeginn weit, an der Schwelle eng.
+     Das ist nicht nur Optik - ein Localizer ist winkelbezogen, seine Breite
+     nimmt mit der Entfernung linear ab. Genau diesen Verlauf hat der Faktor,
+     und er verlangt dasselbe wie der echte Anflug: je naeher, desto genauer. */
+  const HALB_B0 = 0.35, HALB_H0 = 0.2;   // am Sinkflugbeginn
+  const ENG = 0.28;                      // davon bleibt am Platz uebrig
   const KAESTEN = 14;
+  const masse = (i) => {
+    const f = 1 - (1 - ENG) * (i / KAESTEN);
+    return { b: HALB_B0 * f, h: HALB_H0 * f, f };
+  };
 
   // Querrichtung an einer Stelle: senkrecht zur Strecke
   const querAt = (sKm) => {
@@ -6757,7 +6768,7 @@ function buildSink3d(T) {
 
     if (frei < 0) {
       // Rotes X auf Gelaendehoehe - dort steht der Berg im Weg
-      const gy = (gM / 1000) * V3_VEX, r = 0.3;
+      const gy = (gM / 1000) * V3_VEX, r = 0.3 * masse(i).f;
       const kreuz = [
         [-r, -r, r, r],
         [-r, r, r, -r],
@@ -6775,8 +6786,9 @@ function buildSink3d(T) {
     }
 
     // Kasten als geschlossener Linienzug
+    const m = masse(i);
     const ecken = [
-      [-HALB_B, +HALB_H], [+HALB_B, +HALB_H], [+HALB_B, -HALB_H], [-HALB_B, -HALB_H], [-HALB_B, +HALB_H],
+      [-m.b, +m.h], [+m.b, +m.h], [+m.b, -m.h], [-m.b, -m.h], [-m.b, +m.h],
     ].map(([a, b]) => new T.Vector3(p.x + q.x * a, y + b, p.z + q.z * a));
     const line = new T.Line(new T.BufferGeometry().setFromPoints(ecken), matOk);
     line.renderOrder = 6;
@@ -6784,7 +6796,7 @@ function buildSink3d(T) {
   }
 
   // Die vier Laengskanten, damit es als Tunnel liest und nicht als Leiter
-  for (const [a, b] of [[-HALB_B, +HALB_H], [+HALB_B, +HALB_H], [+HALB_B, -HALB_H], [-HALB_B, -HALB_H]]) {
+  for (const [sb, sh] of [[-1, +1], [+1, +1], [+1, -1], [-1, -1]]) {
     const pts = [];
     for (let i = 0; i <= KAESTEN; i++) {
       const sK = sp.sTod + (sp.sinkKm * i) / KAESTEN;
@@ -6792,7 +6804,8 @@ function buildSink3d(T) {
       const ll = latLonAt(sK);
       const p = toXY(ll.lat, ll.lon);
       const q = querAt(sK);
-      pts.push(new T.Vector3(p.x + q.x * a, (sp.pfadM(sK) / 1000) * V3_VEX + b, p.z + q.z * a));
+      const m = masse(i);   // die Kante folgt der Verjuengung, sonst klafft sie auf
+      pts.push(new T.Vector3(p.x + q.x * (sb * m.b), (sp.pfadM(sK) / 1000) * V3_VEX + sh * m.h, p.z + q.z * (sb * m.b)));
     }
     if (pts.length > 1) {
       const l = new T.Line(new T.BufferGeometry().setFromPoints(pts), matOk);
@@ -7227,7 +7240,8 @@ function overlayKey() {
   const wx = state.wxOn !== false ? 'wx' : '-';
   const cl = state.cloudOn !== false ? 'cl' : '-';
   const ifr = state.ifrOn !== false ? 'ifr' : '-';
-  return `${state.stepIdx}|${as}|${wx}|${cl}|${ifr}`;
+  const hi = state.hindOn === false ? '-' : `hi${(state.hindAll && state.hindAll.length) || 0}`;
+  return `${state.stepIdx}|${as}|${wx}|${cl}|${ifr}|${hi}`;
 }
 
 // Band entlang der Strecke: je Abschnitt Unter- und Oberkante an beiden Enden (m MSL)
@@ -8038,6 +8052,151 @@ function addIfrWp3d(T, parent) {
   parent.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x5fb0ff, transparent: true, opacity: 0.75 })));
 }
 
+/* ---------- Hindernisse aus openAIP ----------
+   Masten, Tuerme, Schornsteine, Windraeder und grosse Gebaeude. Quelle ist der
+   Endpunkt /api/obstacles der openAIP Core API, derselbe Schluessel wie bei den
+   Funkfeuern.
+
+   Die Feldnamen stammen NICHT aus einer Vermutung, sondern aus dem amtlichen
+   Antwortschema der Schnittstelle (obstacle-schema.json, gelesen am 31.12.2026):
+     geometry.coordinates  [Laenge, Breite]
+     elevation             { value, unit: 0 = Meter, referenceDatum: 1 = MSL }
+     height                { value, unit: 0 = Meter, referenceDatum: 0 = ueber Grund }
+     type                  0 Hindernis, 1 Schornstein, 2 Gebaeude, 3 Windrad, 4 Turm
+   Das Schema laesst fuer unit nur die 0 zu. Trotzdem wird sie geprueft: Kaeme je
+   eine andere Einheit, waere eine falsche Hindernishoehe schlimmer als gar keine.
+   Ein Eintrag, dessen Einheit nicht Meter ist oder dessen Werte unplausibel sind,
+   wird verworfen und gezaehlt, nicht geraten.
+
+   Seilbahnen hat openAIP nicht als eigene Art. Was dort als Hindernis (Typ 0)
+   steht, kann eine Stuetze sein, das Seil selbst ist nicht erfasst. */
+const HIND_TYP = { 0: 'Hindernis', 1: 'Schornstein', 2: 'Gebäude', 3: 'Windrad', 4: 'Turm' };
+const HIND_MIN_M = 30;      // niedriger ist fuer VFR Rauschen und blaeht den Speicher
+const HIND_NAH_KM = 8;      // nur Hindernisse in Streckennaehe zeichnen
+const HIND_MAX_3D = 80;     // mehr wird im Bild zur Wand
+const HIND_SEITEN = 25;     // hoechstens so viele Seiten je Land (25000 Eintraege)
+
+function parseHind(o) {
+  const c = o && o.geometry && o.geometry.coordinates;
+  if (!Array.isArray(c) || c.length < 2) return null;
+  const lon = +c[0], lat = +c[1];
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const mass = (x) => (x && x.unit === 0 && Number.isFinite(+x.value) ? +x.value : null);
+  const hoeheM = mass(o.height);          // ueber Grund
+  const elevM = mass(o.elevation);        // Spitze ueber MSL
+  if (hoeheM === null && elevM === null) return null;
+  if (hoeheM !== null && (hoeheM < HIND_MIN_M || hoeheM > 700)) return null;
+  if (elevM !== null && (elevM < -100 || elevM > 6000)) return null;
+  return { lat, lon, hoeheM, elevM, typ: Number.isInteger(o.type) ? o.type : 0, name: o.name || '' };
+}
+
+/* Welche Laender beruehrt die Strecke? Nur deren Hindernisse werden geholt -
+   alle acht Laender auf einmal waeren ein Vielfaches an Daten ohne Nutzen. */
+function hindLaender() {
+  const sm = (state.route && state.route.samples) || [];
+  const out = new Set();
+  for (const p of sm) {
+    for (const [c, b] of Object.entries(AS_COUNTRY_BOX)) {
+      if (p.lat >= b[0] - 0.3 && p.lat <= b[1] + 0.3 && p.lon >= b[2] - 0.3 && p.lon <= b[3] + 0.3) out.add(c);
+    }
+  }
+  return [...out];
+}
+
+async function loadHindernisse(net = false) {
+  if (!state.hindLand) state.hindLand = (await kvGet('hindernisse').catch(() => null)) || {};
+  const key = localStorage.getItem('querschnitt.oaKey');
+  let result = 'ok', verworfen = 0;
+  const need = net && key ? hindLaender().filter((c) => !state.hindLand[c]) : [];
+  for (const c of need) {
+    try {
+      const alle = [];
+      for (let seite = 1; seite <= HIND_SEITEN; seite++) {
+        const u = `https://api.core.openaip.net/api/obstacles?limit=1000&page=${seite}`
+          + `&country=${c}&apiKey=${encodeURIComponent(key)}`;
+        const r = await fetch(u);
+        if ([401, 403, 404].includes(r.status)) { result = 'abgelehnt'; break; }
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const d = await r.json();
+        for (const o of (d.items || [])) {
+          const h = parseHind(o);
+          if (h) alle.push(h); else verworfen++;
+        }
+        if (!d.nextPage) break;
+      }
+      if (result === 'abgelehnt') break;
+      state.hindLand[c] = alle;
+    } catch (e) {
+      if (result === 'ok') result = 'fehler';
+      console.warn('Hindernisse nicht geladen', c, e.message);
+    }
+  }
+  if (need.length) await kvSet('hindernisse', state.hindLand).catch(() => {});
+  state.hindAll = Object.values(state.hindLand).flat();
+  state.hindVerworfen = verworfen;
+  return result;
+}
+
+/* Hindernisse in der 3D-Sicht: senkrechter Strich vom Gelaende bis zur Spitze.
+   Die Spitze kommt aus elevation (MSL), wo vorhanden - das ist der Wert, der
+   zaehlt. Fehlt sie, wird die Hoehe ueber Grund auf das Gelaendemodell gesetzt
+   und das Schild sagt "ca.", weil dann zwei Quellen gemischt sind. */
+function addHindernisse3d(T, parent) {
+  const v = view3d;
+  if (state.hindOn === false) return;
+  if (!state.hindAll) {
+    if (!state.hindLaeuft && localStorage.getItem('querschnitt.oaKey')) {
+      state.hindLaeuft = true;
+      loadHindernisse(true)
+        .then(() => { state.hindLaeuft = false; if (typeof update3d === 'function') update3d(); })
+        .catch(() => { state.hindLaeuft = false; });
+    }
+    return;
+  }
+  if (!state.hindAll.length || !v.xz || !v.xz.length) return;
+  const nah = [];
+  for (const h of state.hindAll) {
+    const q = toXY(h.lat, h.lon);
+    let d2 = Infinity;
+    for (let i = 0; i < v.xz.length; i += 2) {
+      const dd = (v.xz[i].x - q.x) ** 2 + (v.xz[i].z - q.z) ** 2;
+      if (dd < d2) d2 = dd;
+    }
+    if (d2 <= HIND_NAH_KM * HIND_NAH_KM) nah.push({ h, q, d2 });
+  }
+  if (!nah.length) return;
+  // Die hoechsten zuerst: ein 200-m-Mast zaehlt mehr als ein Stall nebenan
+  nah.sort((a, b) => (b.h.hoeheM || 0) - (a.h.hoeheM || 0));
+  const segWind = [], segRest = [], neue = [];
+  for (const { h, q } of nah.slice(0, HIND_MAX_3D)) {
+    const gKm = v.groundAt(h.lat, h.lon);
+    if (!Number.isFinite(gKm)) continue;
+    const spitzeKm = h.elevM !== null ? h.elevM / 1000 : gKm + (h.hoeheM || 0) / 1000;
+    if (spitzeKm <= gKm) continue;
+    const seg = h.typ === 3 ? segWind : segRest;
+    seg.push(q.x, gKm * V3_VEX, q.z, q.x, spitzeKm * V3_VEX, q.z);
+    const ft = h.hoeheM !== null ? Math.round((h.hoeheM * 3.28084) / 10) * 10 : null;
+    const unsicher = h.elevM === null;
+    const was = HIND_TYP[h.typ] || 'Hindernis';
+    const txt = `${was}${ft !== null ? ` ${unsicher ? 'ca. ' : ''}${ft} ft` : ''}`;
+    const el = document.createElement('div');
+    el.className = 'v3lab hind';
+    el.textContent = txt;
+    if (h.name) el.title = h.name;
+    v.labelBox.appendChild(el);
+    neue.push({ el, x: q.x, z: q.z, g: spitzeKm, hind: true });
+  }
+  v.labels.push(...neue);      // Hindernisschilder treten hinter die anderen zurueck
+  const linie = (seg, farbe) => {
+    if (!seg.length) return;
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(seg, 3));
+    parent.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: farbe, transparent: true, opacity: 0.85 })));
+  };
+  linie(segRest, 0xffb300);    // Masten, Tuerme, Schornsteine, Gebaeude: bernstein
+  linie(segWind, 0xffffff);    // Windraeder: weiss, wie die Tuerme selbst
+}
+
 /* VFR-Meldepunkte in der 3D-Sicht: dieselben Punkte wie auf der Karte, als kurzer Strich auf
    dem Gelände mit Namen. Das Zeichen steht im Namen selbst — gefülltes Dreieck für Pflicht,
    offenes für freiwillig, wie in der ICAO-Karte. Nur die nächsten entlang der Strecke: bei
@@ -8368,8 +8527,8 @@ function rebuildOverlays(T) {
   v.asLabels = [];
   const sd = wxHier() ? stepData(state.stepIdx) : null;   // außerhalb des Modellgebiets gibt es kein Wetter
   // Wolken-Beschriftungen neu setzen (stehen vorn in der Liste: haben Vorrang vor Ortsnamen)
-  for (const L of v.labels.filter((x) => x.apr || x.wp || x.bahn)) L.el.remove();
-  v.labels = v.labels.filter((x) => !x.apr && !x.wp && !x.bahn);
+  for (const L of v.labels.filter((x) => x.apr || x.wp || x.bahn || x.hind)) L.el.remove();
+  v.labels = v.labels.filter((x) => !x.apr && !x.wp && !x.bahn && !x.hind);
   // Wettererscheinungen: am Wetter-Schalter; Wolken: eigener Schalter in der 3D-Ansicht
   if (sd && state.wxOn !== false && sd.wx) addWeather3d(T, sd, v.overlayGroup);
   if (sd && state.wxOn !== false) addPrecip3d(T, sd, v.overlayGroup);
@@ -8378,6 +8537,7 @@ function rebuildOverlays(T) {
   addAnfluege3d(T, v.overlayGroup);   // Instrumentenanfluege Memmingen, nur in der Naehe
   addIfrWp3d(T, v.overlayGroup);      // IFR-Wegpunkte entlang der Strecke
   addMelde3d(T, v.overlayGroup);      // VFR-Meldepunkte entlang der Strecke
+  addHindernisse3d(T, v.overlayGroup); // Masten, Türme, Windräder aus openAIP
   addPlatzrunde3d(T, v.overlayGroup); // Platzrunden in der Nähe der Strecke
   addBahnen3d(T, v.overlayGroup);     // Start- und Landebahnen der Plätze an der Strecke
   v.ovKey = overlayKey();
@@ -12928,6 +13088,19 @@ function init() {
   }
   // IFR-Verfahren (Anflüge, später SID und STAR) in der 3D-Sicht
   state.ifrOn = localStorage.getItem('querschnitt.ifrOn') !== '0';
+  const flyObst = document.getElementById('flyObst');
+  if (flyObst) {
+    state.hindOn = localStorage.getItem('querschnitt.hindOn') === '1';
+    flyObst.checked = state.hindOn;
+    flyObst.addEventListener('change', () => {
+      state.hindOn = flyObst.checked;
+      localStorage.setItem('querschnitt.hindOn', state.hindOn ? '1' : '0');
+      if (state.hindOn && !localStorage.getItem('querschnitt.oaKey')) {
+        setStatus('Hindernisse brauchen den openAIP-Schl\u00fcssel. Ohne ihn bleibt die Ebene leer.', true);
+      }
+      if (view3d.THREE) update3d();
+    });
+  }
   const flyIfr = document.getElementById('flyIfr');
   if (flyIfr) {
     flyIfr.checked = state.ifrOn;
