@@ -3207,12 +3207,41 @@ async function waypointMenu(k) {
   const t = state.tokens, n = t.length, name = tokenName(t[k]);
   const ap = state.airports.get(t[k]);
   const choices = [];
+  /* Am Ziel zuerst die Landerichtung: Welche Bahn benutzt wird, sagt der Wind
+     oder die Info - raten kann die App es nicht. Der 3-Grad-Trichter liegt
+     danach auf genau dieser Mittellinie. */
+  const zielHier = k === n - 1 && /^[A-Z]{4}$/.test(t[k] || '');
+  const bahnenHier = zielHier ? bahnenVonPlatz(t[k]) : [];
+  const wahlJetzt = sinkWahl();
+  for (const b of bahnenHier) {
+    const paare = String(b.kennung || '').split('/');
+    for (let i = 0; i < 2; i++) {
+      const richt = Math.round((b.kurs + i * 180) % 360);
+      const kenn = paare[i] || (i === 0 ? b.kennung : '');
+      if (!kenn) continue;
+      const aktiv = wahlJetzt && wahlJetzt.kennung === b.kennung && Math.round(wahlJetzt.richt) === richt;
+      choices.push({ value: `bahn:${b.kennung}:${richt}`, primary: true,
+        label: `${aktiv ? '✓ ' : ''}Landen Bahn ${kenn}`,
+        hint: `${String(richt).padStart(3, '0')}°${b.genau ? '' : ' (ungefähr)'} – Sinkflug hierauf legen` });
+    }
+  }
+  if (wahlJetzt) choices.push({ value: 'bahnweg', label: 'Bahnwahl aufheben', hint: 'wieder automatisch nach Kurs' });
+  if (zielHier && !bahnenHier.length) {
+    choices.push({ value: 'keinebahn', label: 'Keine Bahndaten', hint: 'warum der Sinkflug der Strecke folgt' });
+  }
   if (k > 0) choices.push({ value: 'vor', label: '◀ Früher', hint: 'eine Stelle Richtung Start', primary: true });
   if (k < n - 1) choices.push({ value: 'nach', label: 'Später ▶', hint: 'eine Stelle Richtung Ziel', primary: true });
   if (k === 0 && n > 1 && t[n - 1] !== t[0]) choices.push({ value: 'rund', label: 'Hierher zurück', hint: 'Rundflug: Ziel = Start' });
   choices.push({ value: 'weg', label: 'Löschen' });
   const a = await askChoice(ap && ap.name ? `${name} · ${ap.name}` : `${name}${k === 0 ? ' (Start)' : k === n - 1 ? ' (Ziel)' : ''}`, choices, 'Schließen');
-  if (a === 'vor') reorderWaypoint(k, k - 1);
+  if (a && a.startsWith('bahn:')) {
+    const [, kennung, richt] = a.split(':');
+    setSinkWahl({ code: t[k], kennung, richt: Number(richt) });
+    setStatus(`Landerichtung ${String(richt).padStart(3, '0')}° gesetzt \u2013 der 3\u00b0-Sinkflug liegt jetzt auf dieser Bahn.`);
+  }
+  else if (a === 'bahnweg') { setSinkWahl(null); setStatus('Bahnwahl aufgehoben \u2013 wieder automatisch nach Kurs.'); }
+  else if (a === 'keinebahn') keineBahnHinweis(t[k]);
+  else if (a === 'vor') reorderWaypoint(k, k - 1);
   else if (a === 'nach') reorderWaypoint(k, k + 1);
   else if (a === 'weg') deleteWaypoint(k);
   else if (a === 'rund') { editRoute([...t, t[0]], state.gaforSegment); setStatus(`Rundflug: Ziel ist jetzt ${name}.`); }
@@ -6746,12 +6775,44 @@ function punktAus(lat, lon, brg, km) {
    Welche der beiden Landerichtungen gemeint ist, sagt im Flug der eigene Kurs
    und bei der Planung am Boden der Kurs des letzten Streckenteils.
    Ohne Bahndaten gibt es keine Achse - dann bleibt es beim Streckenverlauf. */
-function sinkBahnAchse() {
+function zielCode() {
   const codes = state.route && state.route.codes;
   const code = codes && codes.length ? codes[codes.length - 1] : '';
-  if (!/^[A-Z]{4}$/.test(code || '')) return null;
+  return /^[A-Z]{4}$/.test(code || '') ? code : '';
+}
+
+/* Die von Hand gewaehlte Landerichtung, sofern sie zum jetzigen Ziel gehoert.
+   Sie wird bewusst an den Platz gebunden: Nach einem neuen Ziel waere eine
+   stehengebliebene Bahn 23 schlicht falsch. */
+function sinkWahl() {
+  const w = state.sinkBahnWahl;
+  const z = zielCode();
+  return w && z && w.code === z ? w : null;
+}
+
+function setSinkWahl(w) {
+  state.sinkBahnWahl = w;
+  if (w) localStorage.setItem('querschnitt.sinkBahn', JSON.stringify(w));
+  else localStorage.removeItem('querschnitt.sinkBahn');
+  view3d.sinkKey = 'neu';          // Trichter neu bauen
+  if (view3d.THREE) update3d();
+  scheduleSection();
+}
+
+function sinkBahnAchse() {
+  const code = zielCode();
+  if (!code) return null;
   const bahnen = bahnenVonPlatz(code);
   if (!bahnen.length) return null;
+  // Von Hand gewaehlte Landerichtung hat Vorrang vor jedem Schaetzen
+  const w = sinkWahl();
+  if (w) {
+    const b = bahnen.find((x) => x.kennung === w.kennung) || bahnen[0];
+    const halb = (b.laenge || 0) / 2000;
+    const t = punktAus(b.lat, b.lon, (w.richt + 180) % 360, halb);
+    return { lat: t.lat, lon: t.lon, richt: w.richt, ab: 0, elevM: b.elevM,
+             kennung: w.kennung, genauLage: b.genauLage, vonHand: true };
+  }
   let ref = sinkKurs();
   if (ref === null) {
     const sm = (state.route && state.route.samples) || [];
@@ -6774,6 +6835,36 @@ function sinkBahnAchse() {
   const t = punktAus(beste.b.lat, beste.b.lon, (beste.richt + 180) % 360, halbKm);
   return { lat: t.lat, lon: t.lon, richt: beste.richt, ab: beste.ab,
            elevM: beste.b.elevM, kennung: beste.b.kennung, genauLage: beste.b.genauLage };
+}
+
+/* Kurzes Hinweisfenster, wenn der Zielplatz keine Bahndaten hat. Dann kann der
+   Trichter nicht auf der Mittellinie liegen und folgt weiter dem letzten
+   Streckenschenkel - das muss man wissen, sonst haelt man die Linie fuer den
+   Anflug. Einmal je Platz und Sitzung, damit es nicht laestig wird. */
+function keineBahnHinweis(code) {
+  if (!state.bahnHinweisAus) state.bahnHinweisAus = new Set();
+  if (state.bahnHinweisAus.has(code)) return;
+  state.bahnHinweisAus.add(code);
+  const d = document.createElement('dialog');
+  d.className = 'askbox';
+  d.innerHTML = `<p><b>${escHtml(code)}: keine Bahndaten</b></p>
+    <p style="font-size:12.5px;line-height:1.5;margin:6px 0 10px">
+      Zu diesem Platz liegt hier keine Start- und Landebahn vor. Der
+      3\u00b0-Sinkflug folgt deshalb weiter dem <b>letzten Streckenschenkel</b>
+      statt der Bahnmittellinie \u2013 er zeigt dir das H\u00f6henprofil, aber
+      <b>nicht die Anflugrichtung</b>. Die Landerichtung aus AIP, Karte oder
+      Info nehmen.
+    </p>`;
+  const row = document.createElement('div');
+  row.className = 'askbtns';
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'primary'; b.textContent = 'Verstanden';
+  b.addEventListener('click', () => d.close());
+  row.appendChild(b);
+  d.appendChild(row);
+  d.addEventListener('close', () => d.remove());
+  document.body.appendChild(d);
+  d.showModal();
 }
 
 function buildSink3d(T) {
@@ -9286,6 +9377,57 @@ function drawSection(opts = {}) {
   }
 
   ctx.restore();
+  /* Tageslicht und Daemmerung: ein Band am oberen Rand, Spalte fuer Spalte.
+     Die Zeit ist JETZT plus die Flugzeit bis zu diesem Punkt - die Frage ist ja
+     nicht, wie das Licht gerade irgendwo steht, sondern wie es dort sein wird,
+     wenn ich ankomme. Ohne Haken bleibt alles wie bisher. */
+  if (state.sunOn && eta && eta.t) {
+    const jetzt = Date.now();
+    const bandY = padT - 16, bandH = 9;
+    let vorher = null, wechsel = [];
+    ctx.save();
+    for (let j = 0; j < N; j++) {
+      const sj = samples[j].s;
+      if (sj < vA - 1 || sj > view.b + 1) { vorher = null; continue; }
+      const t = new Date(jetzt + (eta.t[j] || 0) * 3600e3);
+      const st = lichtStufe(sonnenHoehe(t, samples[j].lat, samples[j].lon));
+      const x0 = xOf(sj);
+      const x1 = j < N - 1 ? xOf(samples[j + 1].s) : x0 + 1;
+      if (st !== 'tag') {
+        ctx.fillStyle = st === 'nacht' ? 'rgba(12,18,40,0.92)' : 'rgba(86,96,150,0.85)';
+        ctx.fillRect(x0, bandY, Math.max(1, x1 - x0) + 0.5, bandH);
+        // Dunkle Strecke auch im Diagramm leicht hinterlegen, damit sie auffaellt
+        ctx.fillStyle = st === 'nacht' ? 'rgba(10,14,34,0.22)' : 'rgba(80,90,150,0.12)';
+        ctx.fillRect(x0, padT, Math.max(1, x1 - x0) + 0.5, H);
+      } else {
+        ctx.fillStyle = 'rgba(255,205,70,0.75)';
+        ctx.fillRect(x0, bandY, Math.max(1, x1 - x0) + 0.5, bandH);
+      }
+      if (vorher && vorher !== st) wechsel.push({ x: x0, von: vorher, zu: st, t });
+      vorher = st;
+    }
+    // Uebergaenge beschriften: dort wird es ernst
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    for (const w of wechsel.slice(0, 4)) {
+      ctx.strokeStyle = w.zu === 'nacht' ? 'rgba(255,120,120,0.9)' : 'rgba(255,200,90,0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(w.x, padT); ctx.lineTo(w.x, padT + H); ctx.stroke();
+      ctx.setLineDash([]);
+      const txt = w.zu === 'nacht' ? 'Nacht' : w.zu === 'daemmerung' ? 'Dämmerung' : 'Tag'
+      const uhr = w.t.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+      ctx.fillStyle = isLightTheme() ? '#2b3c5e' : '#e8eef6';
+      ctx.fillText(`${txt} ${uhr}`, clamp(w.x, padL + 28, padL + W - 28), bandY - 3);
+    }
+    // Legende links neben dem Band
+    ctx.textAlign = 'right';
+    ctx.font = '600 9px system-ui, sans-serif';
+    ctx.fillStyle = isLightTheme() ? '#4a5a78' : '#9fb3d1';
+    ctx.fillText('Licht', padL - 4, bandY + 8);
+    ctx.restore();
+  }
+
   // Achse mit km, Flugkategorie und Städten/Flugplätzen liegt außerhalb des beschnittenen Diagramms
   // Kilometer-Skala und Flugkategorie-Leiste
   ctx.font = '11px system-ui, sans-serif';
@@ -12914,6 +13056,47 @@ async function loadDwdWarnings() {
 
 /* ---------- Tageslicht / VFR-Tag: Sonnenstände (NOAA-Algorithmus, komplett offline) ---------- */
 function julianToDate(J) { return new Date((J - 2440587.5) * 86400000); }
+/* Hoehe der Sonne ueber dem Horizont in Grad, zu einem Zeitpunkt und Ort.
+   sunEvents() liefert nur die Zeiten der Uebergaenge fuer einen Kalendertag;
+   fuer die Faerbung im Querschnitt brauchen wir die Hoehe an jedem Punkt zu
+   der Zeit, zu der wir dort sein werden. Dieselbe Sonnenbahn wie dort, nur
+   nach der Hoehe aufgeloest statt nach der Zeit.
+   Geprueft am 31.12.2026: Die Mittagshoehe trifft auf 0,01 Grad (EDMG 21. Juni
+   64,95 Grad, 21. Dezember 18,07 Grad - genau 90 - Breite +/- 23,44). Gegen
+   sunEvents() bleibt ein Rest von 1 bis 2 Minuten, immer in dieselbe Richtung:
+   sunEvents rechnet Deklination und Mittag einmal je Kalendertag, waehrend
+   hier der Augenblickswert steht. Fuer die Frage, ob es dunkel ist, spielt das
+   keine Rolle - die Textkarte und das Band koennen sich am Uebergang aber um
+   diese ein, zwei Minuten unterscheiden.
+   Grenzen: Refraktion ist mit den -0,833 Grad pauschal drin, Hoehe ueber dem
+   Gelaende ist nicht beruecksichtigt. Im Flug steht die Sonne etwas hoeher als
+   am Boden; die Anzeige ist damit auf der sicheren Seite. */
+function sonnenHoehe(d, lat, lon) {
+  const rad = Math.PI / 180;
+  const n = d.getTime() / 86400000 + 2440587.5 - 2451545.0;   // Tage seit J2000, mit Bruchteil
+  const M = (357.5291 + 0.98560028 * n) % 360, Mr = M * rad;
+  const C = 1.9148 * Math.sin(Mr) + 0.0200 * Math.sin(2 * Mr) + 0.0003 * Math.sin(3 * Mr);
+  const lam = ((M + C + 282.9372) % 360) * rad;               // ekliptische Laenge
+  const eps = 23.44 * rad;
+  const dec = Math.asin(Math.sin(lam) * Math.sin(eps));
+  const ra = Math.atan2(Math.sin(lam) * Math.cos(eps), Math.cos(lam));
+  const gmstH = (18.697374558 + 24.06570982441908 * n) % 24;  // Greenwich-Sternzeit in Stunden
+  const lstRad = ((gmstH * 15 + lon) % 360) * rad;            // Sternzeit am Ort
+  const h = lstRad - ra;                                       // Stundenwinkel
+  const phi = lat * rad;
+  return Math.asin(Math.sin(phi) * Math.sin(dec)
+                 + Math.cos(phi) * Math.cos(dec) * Math.cos(h)) / rad;
+}
+
+/* Tag, buergerliche Daemmerung oder Nacht - die drei Stufen, die fuer VFR
+   zaehlen. Die deutsche Nacht beginnt SU+30 Minuten; das deckt sich in unseren
+   Breiten gut mit dem Ende der buergerlichen Daemmerung bei -6 Grad. */
+function lichtStufe(hoehe) {
+  if (hoehe >= -0.833) return 'tag';
+  if (hoehe >= -6) return 'daemmerung';
+  return 'nacht';
+}
+
 // Sonnenauf-/untergang (-0,833°) und bürgerliche Dämmerung (-6°) für Kalendertag und Ort (lon Ost positiv).
 // Rückgabe je Ereignis: {rise,set} als Date, oder 'up' (Sonne bleibt oben) / 'down' (bleibt unten).
 function sunEvents(date, lat, lon) {
@@ -13264,6 +13447,10 @@ function init() {
     if (view3d.THREE) update3d();
   });
   // 3-Grad-Sinkflug: Anflugprofil in Cross-Section und 3D-Sicht
+  try {
+    const roh = localStorage.getItem('querschnitt.sinkBahn');
+    if (roh) state.sinkBahnWahl = JSON.parse(roh);
+  } catch (e) { state.sinkBahnWahl = null; }
   const flySink = document.getElementById('flySink');
   if (flySink) {
     flySink.checked = localStorage.getItem('querschnitt.sink') === '1';
@@ -13272,7 +13459,13 @@ function init() {
       if (view3d.THREE) update3d();
       scheduleSection();
       if (flySink.checked) {
-        holeBahnen();          // fuer die Pruefung auf Anflugkurs
+        holeBahnen().then(() => {
+          // Nur melden, wenn der Bahndatensatz auch wirklich da ist. Ohne Netz
+          // kehrt holeBahnen() sofort zurueck, und dann hiesse "keine Bahndaten"
+          // in Wahrheit "noch nichts geladen" - das waere eine falsche Auskunft.
+          const z = zielCode();
+          if (z && state.bahnAlle && !bahnenVonPlatz(z).length) keineBahnHinweis(z);
+        }).catch(() => {});
         // state.sinkInfo erst nach dem Zeichnen lesen - vorher ist es der alte Stand
         // und die Meldung behauptet "nichts zu zeigen", obwohl gleich etwas kommt.
         requestAnimationFrame(() => requestAnimationFrame(() => setStatus(sinkMeldung())));
