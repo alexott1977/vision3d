@@ -11611,36 +11611,75 @@ function showSimHelp() {
       <a href=\"https://github.com/jeffdamp-wave/fs2ff/releases\" target=\"_blank\" rel=\"noopener\">jeffdamp-wave</a>
       (gemeinfrei, Unlicense).</p>
     <div class=\"simweg\">
-      <div class=\"simweg-t\">Variante A \u2013 mit fs2ff</div>
+      <div class=\"simweg-t\">Variante A \u2013 fs2ff, Br\u00fccke auf dem Ger\u00e4t</div>
       <div class=\"simweg-k\">
         <span class=\"sw-pc\">PC<br><b>MSFS 2024</b><br>fs2ff</span>
         <span class=\"sw-p\">\u2192</span>
-        <span class=\"sw-h\">Mobiltelefon<br><b>fs2ff-Br\u00fccke</b><br>Aviate-Vision3D</span>
+        <span class=\"sw-h\">Android<br><b>Br\u00fccken-App</b><br>Aviate-Vision3D</span>
       </div>
-      <div class=\"simweg-t\">Variante B \u2013 mit FS2EFB</div>
+      <div class=\"simweg-t\">Variante B \u2013 FS2EFB, Br\u00fccke auf dem Ger\u00e4t</div>
       <div class=\"simweg-k\">
         <span class=\"sw-pc\">PC<br><b>MSFS 2024</b><br>FS2EFB</span>
         <span class=\"sw-p\">\u2192</span>
-        <span class=\"sw-h\">Mobiltelefon<br><b>FS2EFB</b><br>fs2ff-Br\u00fccke<br>Aviate-Vision3D</span>
+        <span class=\"sw-h\">Android<br><b>Br\u00fccken-App</b><br>Aviate-Vision3D</span>
+      </div>
+      <div class=\"simweg-t\">Variante C \u2013 Br\u00fccke auf dem PC, Ger\u00e4t nur mit Browser</div>
+      <div class=\"simweg-k\">
+        <span class=\"sw-pc\">PC<br><b>MSFS 2024</b><br>fs2ff <i>oder</i> FS2EFB<br><b>Br\u00fccke (PC)</b></span>
+        <span class=\"sw-p\">\u2192</span>
+        <span class=\"sw-h\">Android <i>oder</i> iPad<br><b>nur Browser</b><br>Aviate-Vision3D</span>
       </div>
     </div>
+    <p>Alle drei Wege enden hier im selben Haken. Was sie unterscheidet, ist die <b>Quelle der
+      Lagewerte</b> (fs2ff oder FS2EFB) und der <b>Ort der Br\u00fccke</b> (auf dem Anzeigeger\u00e4t
+      oder auf dem PC). Die Br\u00fccke ist in keiner Variante wegzulassen: Ein Browser kann UDP
+      nicht selbst empfangen.</p>
     <ol>
-      <li><b>Variante A.</b> fs2ff 1.8.6 auf dem Simulator-Rechner starten. Regler
-        <b>ATTITUDE FREQ</b> ganz nach rechts, bei <b>DEVICE IP</b> die <b>Broadcast-Adresse</b>
-        des Netzes, etwa <b>192.168.178.255</b>. Hier <b>Simulation (fs2ff-AHRS-Calc)</b> anhaken \u2013
-        der AHRS-Sim-Haken ist einen Versuch wert.</li>
-      <li><b>Variante B.</b>
-        <a href=\"https://msfsmarket.place/world/touchingcloud-util-fs2efb/\" target=\"_blank\" rel=\"noopener\">FS2EFB</a>
-        in den <b>Community-Ordner</b> entpacken, Simulator neu starten; im Flug sitzt es oben in der
-        <b>Men\u00fcleiste</b>. Beim <b>FS-Server</b> geh\u00f6rt die <b>IP-Adresse des Rechners hinein, auf dem
-        MSFS 2024 l\u00e4uft</b>, mit dem <b>Port des Servers</b> \u2013 nicht die Adresse des
-        Handys. FS-Port muss mit dem Simulator \u00fcbereinstimmen, <b>NMEA-Server</b> auf die
-        Broadcast-Adresse mit <b>Port 49002</b>, angehakt <b>XGPS</b>, <b>XATT</b>, <b>XTRAFFIC GND</b>,
-        dann <b>Sync IP</b> und starten. Die <b>Weboberfl\u00e4che</b> von FS2EFB darf <b>nicht</b> auf
-        Port 49003 liegen \u2013 den belegt die Br\u00fccke; etwa 49006 nehmen. Hier
-        <b>Simulation (fs2ff \u2013 AHRS Sim)</b> anhaken. Mit FS2EFB l\u00e4uft der k\u00fcnstliche Horizont
-        deutlich schneller und richtiger mit.</li>
-      <li><b>Die beiden Haken im Vergleich.</b>
+      <li><b>Variante A \u2013 fs2ff, Br\u00fccke auf dem Ger\u00e4t.</b>
+        <br><i>Auf dem Simulator-Rechner:</i> fs2ff 1.8.6 starten, am besten die Instrument-Fassung.
+        Regler <b>ATTITUDE FREQ</b> ganz nach rechts. Bei <b>DEVICE IP</b> die
+        <b>Broadcast-Adresse</b> des Netzes eintragen, etwa <b>192.168.178.255</b> \u2013 nicht die
+        Adresse eines einzelnen Ger\u00e4ts, sonst bekommt die Br\u00fccke nichts ab.
+        <br><i>Auf dem Android-Ger\u00e4t:</i> Br\u00fccken-App starten. Sie h\u00f6rt auf <b>UDP 49002</b>
+        und liefert die Seite auf <b>49003</b> aus.
+        <br><i>Hier:</i> <b>Simulation (fs2ff-AHRS-Calc)</b> anhaken.
+        <br><i>Nur Android</i> \u2013 auf dem iPad gibt es die App nicht, daf\u00fcr ist Variante C da.</li>
+      <li><b>Variante B \u2013 FS2EFB, Br\u00fccke auf dem Ger\u00e4t.</b>
+        <br><i>Einmalig:</i> FS2EFB in den <b>Community-Ordner</b> entpacken und den Simulator neu
+        starten. Im Flug sitzt es oben in der <b>Men\u00fcleiste</b> von MSFS 2024.
+        <br><i>In FS2EFB einstellen:</i> Beim <b>FS-Server</b> die <b>IP-Adresse des Rechners, auf
+        dem MSFS 2024 l\u00e4uft</b>, mit dem <b>Port des Servers</b> \u2013 nicht die Adresse des Handys.
+        Der <b>FS-Port</b> muss mit dem im Simulator eingestellten \u00fcbereinstimmen. Den
+        <b>NMEA-Server</b> auf die <b>Broadcast-Adresse</b> setzen, etwa 192.168.178.255, mit
+        <b>Port 49002</b>. Angehakt: <b>XGPS</b>, <b>XATT</b>, <b>XTRAFFIC GND</b>. Dann
+        <b>Sync IP</b> und starten.
+        <br><i>Zwei Fallen:</i> Die <b>Weboberfl\u00e4che</b> von FS2EFB darf <b>nicht</b> auf Port
+        <b>49003</b> liegen \u2013 den belegt die Br\u00fccke; nimm etwa <b>49006</b>. Und: Der FS2EFB-Server
+        sendet erst, wenn sein <b>eigener Client</b> auf einem Ger\u00e4t l\u00e4uft. Vorher meldet die
+        Br\u00fccke <code>0.0 Lage/s</code>, obwohl alles richtig steht.
+        <br><i>Hier:</i> <b>Simulation (fs2ff \u2013 AHRS Sim)</b> anhaken.
+        <br><i>Erfahrungswert:</i> Mit FS2EFB l\u00e4uft der k\u00fcnstliche Horizont deutlich schneller und
+        richtiger mit, weil die Lagewerte brauchbar ankommen und nichts nachgerechnet werden muss.
+        Die Senderate steht im FS2EFB-Client (5 oder 10 Hz).</li>
+      <li><b>Variante C \u2013 Br\u00fccke auf dem PC, auch f\u00fcr iPhone und iPad.</b>
+        <br><i>Warum es diesen Weg gibt:</i> Eine \u00fcber <b>https</b> von GitHub geladene Seite darf
+        keine <b>http</b>-Verbindung ins Netz aufbauen; der Browser sperrt das. Nur
+        \u201elocalhost\u201c ist ausgenommen \u2013 deshalb ging es bisher nur auf dem Handy mit der APK.
+        Liefert die Br\u00fccke die Seite selbst aus, kommen Seite und Daten aus derselben Quelle und
+        die Sperre greift nicht.
+        <br><i>Auf dem Simulator-Rechner:</i> Das Paket der PC-Br\u00fccke entpacken. Die Fassung
+        <b>mit mitgelieferter Laufzeit</b> braucht kein installiertes Python. Einmalig
+        <b>Firewall freigeben.bat</b> als Administrator ausf\u00fchren, dann
+        <b>Bruecke starten.bat</b> doppelklicken.
+        <br><i>Auf dem Ger\u00e4t:</i> Im Browser die Adresse \u00f6ffnen, die im Br\u00fcckenfenster steht \u2013
+        etwa <code>http://192.168.178.34:49003/</code>, mit <b>http://</b> davor und <b>ohne</b>
+        <code>/events</code> am Ende. Dort <b>Simulation</b> anhaken.
+        <br><i>Quelle:</i> wahlweise fs2ff oder FS2EFB, eingestellt wie in Variante A oder B.
+        <br><i>Nur im eigenen Netz:</i> Stuft Windows das Netz als \u00f6ffentlich ein, l\u00e4uft die
+        Br\u00fccke absichtlich nur auf dem PC selbst. Im Hotel- oder Flughafen-WLAN soll sie nicht
+        ins Netz gehen. L\u00e4uft es, zeigt das Br\u00fcckenfenster alle zehn Sekunden eine Zeile mit
+        <code>Lage/s</code>; steht dort <code>0.0</code>, kommt nichts an.</li>
+      <li><b>Welcher Haken? Die beiden im Vergleich.</b>
         <table class=\"ahrstab\">
           <tr><th></th><th>AHRS Sim</th><th>AHRS-Calc</th></tr>
           <tr><td>Lage kommt</td><td>unver\u00e4ndert aus dem Simulator</td><td>gerechnet aus Bahn, Fahrt, Drehrate</td></tr>
@@ -11649,15 +11688,37 @@ function showSimHelp() {
           <tr><td>Reaktion</td><td>sofort</td><td>tr\u00e4ger, weil erst gepr\u00fcft wird</td></tr>
           <tr><td>Gedacht f\u00fcr</td><td>FS2EFB, fs2ff-Instrument</td><td>fs2ff mit der gewohnten Lagequelle</td></tr>
         </table>
-        Welcher mit deinem Simulator besser l\u00e4uft, zeigt nur der eigene Versuch.
-        <b>Erfahrungswert:</b> Mit <b>FS2EFB</b> l\u00e4uft der k\u00fcnstliche Horizont deutlich
-        schneller und richtiger mit \u2013 weil die Lagewerte brauchbar ankommen und nichts
-        nachgerechnet werden muss.</li>
-      <li><b>Die Br\u00fccke braucht es in beiden Varianten</b>, auf dem Ger\u00e4t mit dieser Seite:
-        auf Android die <a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/android-latest\" target=\"_blank\" rel=\"noopener\">Br\u00fccken-App (APK)</a>,
-        auf PC oder Mac <a href=\"./fs2ff-bridge.py\" download>fs2ff-bridge.py</a>. Browser k\u00f6nnen UDP
-        nicht selbst empfangen. <b>Port 49002</b> muss eingehend offen sein.</li>
+        Welcher mit deinem Simulator besser l\u00e4uft, zeigt nur der eigene Versuch.</li>
+      <li><b>Ports auf einen Blick.</b>
+        <b>UDP 49002</b> \u2013 darauf h\u00f6rt die Br\u00fccke, dorthin senden fs2ff und der NMEA-Server von
+        FS2EFB; eingehend offen sein muss er auf dem Ger\u00e4t, auf dem die Br\u00fccke l\u00e4uft.
+        <b>TCP 49003</b> \u2013 darauf liefert die Br\u00fccke aus (<code>/events</code> f\u00fcr den Datenstrom);
+        nichts anderes darf darauf liegen.
+        <b>49006</b> \u2013 Vorschlag f\u00fcr die Weboberfl\u00e4che von FS2EFB, damit sie 49003 freil\u00e4sst.</li>
     </ol>
+    <p><b>Woher die Programme kommen</b></p>
+    <ul class=\"simquellen\">
+      <li><b>fs2ff 1.8.6, Lage aus dem Instrument</b> \u2013 die Fassung, die am 28.12.2026 im Flug als
+        einzige brauchbare Werte f\u00fcr L\u00e4ngs- und Querneigung lieferte. Sie liest den k\u00fcnstlichen
+        Horizont statt der Fluglage; die gewohnte Quelle liefert in MSFS 2024 Unsinn.
+        <a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/fs2ff-1.8.6-100hz-instrument\" target=\"_blank\" rel=\"noopener\">Hier beziehen</a></li>
+      <li><b>fs2ff \u2013 andere Fassungen</b> (1.8.6 gespiegelt, 1.8.6 mit 100 Hz) stehen daneben:
+        <a href=\"https://github.com/alexott1977/querschnitt-app/releases\" target=\"_blank\" rel=\"noopener\">\u00dcbersicht der Fassungen</a>.
+        Das Original kommt von
+        <a href=\"https://github.com/jeffdamp-wave/fs2ff/releases\" target=\"_blank\" rel=\"noopener\">jeffdamp-wave</a>
+        (gemeinfrei, Unlicense). Fassungen vor 1.8.6 bleiben mitten im Flug stehen.</li>
+      <li><b>FS2EFB von TouchingCloud</b> \u2013 wird hier nur verlinkt, nicht mitgeliefert. F\u00fcr reine
+        Fluglage- und GPS-Daten f\u00e4llt nichts an, erst weitere Funktionen kosten etwas; die
+        aktuellen Bedingungen stehen beim Anbieter.
+        <a href=\"https://msfsmarket.place/world/touchingcloud-util-fs2efb/\" target=\"_blank\" rel=\"noopener\">Zum Anbieter</a></li>
+      <li><b>Br\u00fccken-App f\u00fcr Android (APK)</b> \u2013 f\u00fcr Variante A und B.
+        <a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/android-latest\" target=\"_blank\" rel=\"noopener\">Hier beziehen</a></li>
+      <li><b>fs2ff-Br\u00fccke f\u00fcr den PC</b> \u2013 f\u00fcr Variante C, mit mitgelieferter Laufzeit, ohne
+        Python-Installation.
+        <a href=\"https://github.com/alexott1977/querschnitt-app/releases/tag/bruecke-pc-v1\" target=\"_blank\" rel=\"noopener\">Hier beziehen</a></li>
+      <li><b>Br\u00fccke als Python-Datei</b> f\u00fcr PC oder Mac, wenn Python schon da ist:
+        <a href=\"./fs2ff-bridge.py\" download>fs2ff-bridge.py</a></li>
+    </ul>
     <p><b>Wenn etwas nicht stimmt</b></p>
     <ul>
       <li>Meldet MSFS unbrauchbare Werte, rechnet diese Seite <b>Nase und Querneigung selbst</b>
