@@ -148,12 +148,23 @@
       padding: 2px 6px; border-radius: 6px; background: rgba(7,13,28,.72); color: #cfe0f5;
       font-size: 9.5px; line-height: 1.25; pointer-events: auto; }
     #satAttr a { color: #9ecbff; }
-    .view3dcanvas.fsview #satAttr { bottom: calc(3px + env(safe-area-inset-bottom)); }
+    /* Der Vollbild-Knopf sitzt jetzt oben; unten rechts ist Platz, also darf die Nennung
+       die ganze Breite nehmen. */
+    .view3dcanvas.fsview #satAttr { bottom: calc(3px + env(safe-area-inset-bottom)); right: 4px; }
     /* Vollbild-Knopf unten rechts für Karte, Querschnitt und 3D/Synthetic Vision */
     .fsbtn { position: absolute; z-index: 1200; bottom: 8px; right: 8px; width: 36px; height: 36px; border-radius: 9px; border: 1px solid #5a74b4; background: rgba(12,20,40,0.82); color: #fff; font-size: 17px; line-height: 1; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
     .fsbtn:hover { background: rgba(30,48,90,0.95); }
     #map { position: relative; }
     #map .fsbtn { bottom: 26px; z-index: 1000; }   /* über der Attribution */
+    /* Im Vollbild gehoert das Schliessen nach oben rechts - dort sucht man es, und es ist
+       in allen drei Ansichten dieselbe Stelle. Unten waere es ueberdies im Weg: dort
+       liegen die Abspielleiste, die Nennung des Luftbilds und auf der Karte die
+       Attribution. Der Sicherheitsabstand oben gilt fuer Geraete mit Aussparung. */
+    .fsview .fsbtn, #map.fsview .fsbtn {
+      top: calc(8px + env(safe-area-inset-top));
+      right: calc(8px + env(safe-area-inset-right));
+      bottom: auto; z-index: 1200;
+    }
     /* Abspielleiste im Vollbild: die Karten mit „Strecke abfliegen" und
        „Wetter im Zeitverlauf" liegen unter der Ansicht und sind im Vollbild weg. */
     #fsPlay { display: none; }
@@ -7639,12 +7650,57 @@ function texQuelle() { return view3d.satOn ? 'sat' : 'topo'; }
 const TILE_URL_OA = (z, x, y, k) => `https://api.tiles.openaip.net/api/data/openaip/${z}/${x}/${y}.png?apiKey=${encodeURIComponent(k)}`;
 function lonToTileX(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
 function latToTileY(lat, z) { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z); }
-function loadTile(url) {
+/* onload allein heisst nicht, dass ein Bild da ist. Gemessen wurde eine Kachel, die
+   onload meldete und beim Zeichnen schwarz blieb - und der Dienst schickt zu einer
+   Kachel, die es nicht gibt, ein decodierbares Bild mit. Erst decode() und eine Breite
+   groesser null sagen, dass wirklich etwas zu zeichnen ist. */
+function holeBild(url) {
   return new Promise((res) => {
     const img = new Image(); img.crossOrigin = 'anonymous';
-    const end = netBegin(url);
-    img.onload = () => { end(); res(img); }; img.onerror = () => { end(); res(null); }; img.src = url;
+    img.onload = () => {
+      const p = img.decode ? img.decode() : Promise.resolve();
+      p.then(() => res(img.naturalWidth > 0 && img.naturalHeight > 0 ? img : null), () => res(null));
+    };
+    img.onerror = () => res(null);
+    img.src = url;
   });
+}
+
+function loadTile(url) {
+  const end = netBegin(url);
+  return (async () => {
+    let img = await holeBild(url);
+    if (!img) {
+      /* Zweiter Versuch am Zwischenspeicher vorbei: eine verdorbene Antwort kaeme von
+         dort sonst erneut. Nur einer - bei echtem Funkloch waere jeder weitere nur
+         Wartezeit. */
+      const trenn = url.indexOf('?') >= 0 ? '&' : '?';
+      img = await holeBild(url + trenn + 'nochmal=1');
+    }
+    return img;
+  })().finally(end);
+}
+
+/* Wieviel von einer Luftbildkachel ist wirklich bedeckt?
+   Zu einer Kachel, die es nicht gibt, antwortet EOX mit HTTP 404 und schickt trotzdem ein
+   decodierbares 256x256-Bild mit - vollstaendig durchsichtig. Gezeichnet hinterlaesst es
+   nichts, stehen bleibt der Grundton der Leinwand, und das sind die grauen Flaechen ueber
+   dem Gelaende. Gemessen: gueltige Kachel Alpha 255, fehlende Alpha 0.
+   Gerechnet wird auf 16x16 heruntergerechnet - das genuegt zur Unterscheidung und kostet
+   je Kachel kaum etwas. Rueckgabe: 0 = voll, 1 = teilweise, 2 = leer. */
+let satPruefCv = null;
+function satLuecke(img) {
+  try {
+    if (!satPruefCv) { satPruefCv = document.createElement('canvas'); satPruefCv.width = satPruefCv.height = 16; }
+    const g = satPruefCv.getContext('2d', { willReadFrequently: true });
+    g.clearRect(0, 0, 16, 16);
+    g.drawImage(img, 0, 0, 16, 16);
+    const d = g.getImageData(0, 0, 16, 16).data;
+    let voll = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 250) voll++;
+    if (!voll) return 2;
+    return voll < 256 ? 1 : 0;
+  } catch (e) { return 0; }   // im Zweifel die Kachel nehmen, wie sie ist
 }
 
 const TERRAIN_TEX_GPS_KM = 30;   // Radius um die GPS-Position, der im Flugmodus zusätzlich abgedeckt wird
@@ -7730,10 +7786,25 @@ async function applyTerrainTexture(net = false, quelle = null) {
   const nx = xt1 - xt0 + 1, ny = yt1 - yt0 + 1;
   const cv = document.createElement('canvas'); cv.width = nx * TILE_SIZE; cv.height = ny * TILE_SIZE;
   const cx = cv.getContext('2d'); cx.fillStyle = quelle === 'oa' ? '#ffffff' : quelle === 'sat' ? '#1d2b1d' : '#c8d8c0'; cx.fillRect(0, 0, cv.width, cv.height);
-  let okTiles = 0;
+  let okTiles = 0, ersatzTiles = 0;
   const jobs = [];
   for (let tx = xt0; tx <= xt1; tx++) for (let ty = yt0; ty <= yt1; ty++) {
-    jobs.push(loadTile(quelle === 'oa' ? TILE_URL_OA(z, tx, ty, oaKey) : quelle === 'sat' ? TILE_URL_SAT(z, tx, ty) : TILE_URL(z, tx, ty)).then((img) => { if (img) { cx.drawImage(img, (tx - xt0) * TILE_SIZE, (ty - yt0) * TILE_SIZE); okTiles++; } }));
+    const haupt = quelle === 'oa' ? TILE_URL_OA(z, tx, ty, oaKey) : quelle === 'sat' ? TILE_URL_SAT(z, tx, ty) : TILE_URL(z, tx, ty);
+    jobs.push(loadTile(haupt).then(async (img) => {
+      const px = (tx - xt0) * TILE_SIZE, py = (ty - yt0) * TILE_SIZE;
+      const luecke = quelle !== 'sat' ? (img ? 0 : 2) : (img ? satLuecke(img) : 2);
+      let gezeichnet = false;
+      /* Wo das Luftbild nichts hat, kommt die Landkarte darunter. Bei einer ganz leeren
+         Kachel ist sie dann das Bild, bei einer halb gefuellten scheint sie durch die
+         Luecken - so entsteht kein Bruch an der Grenze der Abdeckung. Eine graue Flaeche
+         ueber dem Gelaende sagt dem Piloten nichts; die Karte zeigt, was dort liegt. */
+      if (luecke && quelle === 'sat') {
+        const k = await loadTile(TILE_URL(z, tx, ty));
+        if (k) { cx.drawImage(k, px, py); ersatzTiles++; gezeichnet = true; }
+      }
+      if (img && luecke < 2) { cx.drawImage(img, px, py); gezeichnet = true; }
+      if (gezeichnet) okTiles++;
+    }));
   }
   await Promise.all(jobs);
   const allTiles = nx * ny;
@@ -7746,6 +7817,12 @@ async function applyTerrainTexture(net = false, quelle = null) {
     // durch eine mit Lücken zu ersetzen.
     setStatus(`Kartenkacheln unvollständig geladen (${okTiles}/${allTiles}) – vorherige Karte bleibt.`, true);
     return;
+  }
+  /* Beim ersten Laden gibt es kein vorheriges Bild, das bleiben koennte - die Luecken
+     werden also gezeigt. Dann muss wenigstens dastehen, dass welche da sind: eine graue
+     Flaeche ueber dem Gelaende koennte man sonst fuer eine Landschaft halten. */
+  if (okTiles < allTiles) {
+    setStatus(`${allTiles - okTiles} von ${allTiles} Kacheln fehlen – dort bleibt das Gelände ohne Bild.`, true);
   }
   const tex = new T.CanvasTexture(cv);
   if ('colorSpace' in tex && T.SRGBColorSpace) tex.colorSpace = T.SRGBColorSpace;
@@ -7764,7 +7841,8 @@ async function applyTerrainTexture(net = false, quelle = null) {
   if (quelle === 'oa') v.oaTex = tex; else if (quelle === 'sat') v.satTex = tex; else v.terrainTex = tex;
   v.texKeys[quelle] = key;
   showTerrainTex(quelle);
-  setStatus(`${quelle === 'sat' ? 'Luftbild' : 'Kartentextur'} geladen (Zoom ${z}, ${okTiles} Kacheln).`);
+  setStatus(`${quelle === 'sat' ? 'Luftbild' : 'Kartentextur'} geladen (Zoom ${z}, ${okTiles} Kacheln`
+    + (ersatzTiles ? `, davon ${ersatzTiles} aus der Landkarte` : '') + ').');
 }
 
 // Drei Zustaende: 'topo' = Landkarte deckend, 'oa' = Luftfahrtauflage ueber den Hoehenfarben,
