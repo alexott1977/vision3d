@@ -3091,6 +3091,55 @@ function vereisungsLage(sd) {
            trifft: spalten > 0, planM };
 }
 
+/* ---------- Betriebszeiten der Plaetze ----------
+   Aus bahnen.json, das die Werkstatt aus OFMX baut. Vier Felder, keines davon
+   zwingend: zt eine Zeittafel (Wochentage, von, bis), zh dieselbe Auskunft als
+   Freitext, wk ein Kuerzel wie H24, hw ein Betriebshinweis - dort steht oft das,
+   was einen Ausweichplatz wirklich entscheidet: PPR und wie lange vorher,
+   Sommer- und Winterzeiten, Wochenendregelungen.
+
+   Die Abdeckung ist duenn, und das muss man wissen: 278 von 1259 Plaetzen haben
+   ueberhaupt etwas, also gut ein Fuenftel. Bei den uebrigen steht nicht etwa
+   "offen", sondern gar nichts - und genau das sagt die Anzeige dann auch, statt
+   Schweigen als Zustimmung auszugeben. Wer sicher sein will, ruft an oder liest
+   die AIP VFR. */
+const TAG_KURZ = { MON: 'Mo', TUE: 'Di', WED: 'Mi', THU: 'Do', FRI: 'Fr',
+                   SAT: 'Sa', SUN: 'So', HOL: 'Feiertag', WORK_DAY: 'Werktags',
+                   ANY: 'taeglich' };
+
+function tagName(k) { return TAG_KURZ[String(k || '').toUpperCase()] || k || ''; }
+
+function betriebAngabe(code) {
+  const d = state.bahnAlle;
+  const p = d && d.plaetze && d.plaetze[code];
+  if (!p) return null;
+  const teile = [];
+  /* OTHER heisst in der AIP nur "siehe Hinweis" und sagt dem Piloten nichts -
+     es wird weggelassen, der Hinweis selbst steht ohnehin darunter. */
+  if (p.wk === 'H24') teile.push('durchgehend offen (H24)');
+  else if (p.wk === 'HJ') teile.push('von Sonnenaufgang bis Sonnenuntergang (HJ)');
+  else if (p.wk && p.wk !== 'OTHER') teile.push(`Betriebszeit-Kennung ${escHtml(p.wk)}`);
+  if (Array.isArray(p.zt) && p.zt.length) {
+    const zeilen = p.zt.slice(0, 6).map((z) => {
+      const tage = z.d ? (z.dt && z.dt !== z.d ? `${tagName(z.d)}\u2013${tagName(z.dt)}` : tagName(z.d)) : '';
+      const von = z.w && z.t ? `${z.w}\u2013${z.t}` : (z.w || z.t || '');
+      const ref = z.r ? ` ${escHtml(z.r)}` : '';
+      return `${escHtml(tage)} ${escHtml(von)}${ref}`.trim();
+    }).filter(Boolean);
+    if (zeilen.length) teile.push(zeilen.join(' \u00b7 '));
+  }
+  if (p.zh) teile.push(escHtml(p.zh));
+  if (p.hw) teile.push(escHtml(p.hw));
+  return teile.length ? teile.join(' \u2014 ') : null;
+}
+
+/* Hat der Platz ueberhaupt einen Eintrag in den Bahndaten? Das unterscheidet
+   "keine Angabe vorhanden" von "Platz unbekannt". */
+function betriebBekannt(code) {
+  const d = state.bahnAlle;
+  return !!(d && d.plaetze && d.plaetze[code]);
+}
+
 function renderLegs() {
   const box = document.getElementById('legs');
   if (!box) return;
@@ -3222,7 +3271,28 @@ function renderLegs() {
     })()
     + (() => {
       const alts = alternatesAlong(r);
-      return `<div class="legsug"><b>Ausweichplätze (≤ 15 km zur Strecke):</b> ${alts.length ? alts.slice(0, 12).map((a) => `${escHtml(a.code)} bei ${fmtNum(a.s * NM_PER_KM, 0)} NM`).join(' · ') : 'keine'}</div>`;
+      if (!alts.length) return '<div class="legsug"><b>Ausweichplätze (≤ 15 km zur Strecke):</b> keine</div>';
+      /* Die Bahndaten tragen die Betriebsangaben. Ohne sie gibt es nur die Liste;
+         angefordert werden sie hier, weil gerade diese Zeile sie braucht. */
+      if (!state.bahnAlle && !state.abBetriebVersucht) {
+        state.abBetriebVersucht = true;
+        holeBahnen().then(() => { if (state.bahnAlle) renderLegs(); });
+      }
+      const zeilen = alts.slice(0, 12).map((a) => {
+        const ang = betriebAngabe(a.code);
+        const kurz = ang
+          ? `<br><small style="opacity:.85">${ang.length > 260 ? ang.slice(0, 260) + '…' : ang}</small>`
+          : (state.bahnAlle
+              ? `<br><small style="opacity:.6">${betriebBekannt(a.code) ? 'keine Betriebsangabe in den Daten' : 'Platz nicht in den Bahndaten'}</small>`
+              : '');
+        return `<div style="margin:5px 0"><b>${escHtml(a.code)}</b> bei ${fmtNum(a.s * NM_PER_KM, 0)} NM${kurz}</div>`;
+      }).join('');
+      const mit = state.bahnAlle ? alts.slice(0, 12).filter((a) => betriebAngabe(a.code)).length : 0;
+      return `<details class="legsug" open><summary><b>Ausweichplätze (≤ 15 km zur Strecke): ${alts.length}</b>`
+        + (state.bahnAlle ? ` <small>– ${mit} mit Betriebsangabe</small>` : '') + `</summary>${zeilen}`
+        + `<div class="legnote">Betriebsangaben aus open flightmaps (OFMX). Nur gut ein Fünftel der Plätze hat dort überhaupt eine – `
+        + `wo nichts steht, heißt das <b>nicht</b>, dass der Platz offen ist, sondern dass die Quelle dazu schweigt. `
+        + `PPR, Betriebszeiten und Feiertagsregelungen stehen verbindlich in der AIP VFR; im Zweifel anrufen.</div></details>`;
     })()
     + '<div class="legnote">Tipp: Route auf der Karte zeichnen oder Flugplatz eintippen und Enter. 1 s auf den Querschnitt drücken zeigt Gefahren, Wetter und Lufträume an dieser Stelle.</div>'
     + '<button type="button" id="gpxBtn">GPX exportieren</button> <button type="button" id="msfsBtn">MSFS 2024 exportieren (.pln)</button> <button type="button" id="sdBtn">SkyDemon exportieren (.flightplan)</button> <button type="button" id="notamBtn">NOTAMs der Strecke ansehen ↗</button> <button type="button" id="pprBtn" title="Öffnet v-tower in einem neuen Tab. Die App beantragt nichts und sendet nichts dorthin – das Ausfüllen und Absenden bleibt beim Piloten.">PPR beantragen (v-tower) ↗</button>';
