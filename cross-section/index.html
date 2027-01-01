@@ -3193,6 +3193,102 @@ function betriebLaden(danach) {
   holeBahnen().then(() => { if (state.bahnAlle && danach) danach(); });
 }
 
+/* ---------- Mindesthoehe je Abschnitt ----------
+   Die eine Zahl, die ein VFR-Pilot fuer jeden Schenkel auf den Flugdurchfuehrungsplan
+   schreibt: hoechster Punkt im Korridor plus Zuschlag, auf volle 100 ft aufgerundet.
+
+   Korridor: 5 NM links und rechts der Kurslinie. Abgetastet wird alle 2 km laengs und
+   an 7 Stellen quer. Das ist ein Raster, kein Abfahren jedes Gipfels - ein Grat genau
+   zwischen zwei Tastpunkten kann durchrutschen. Darum ist die Zahl eine Planungshilfe
+   und kein amtliches Minimum.
+
+   Zuschlag: 1000 ft. Liegt der hoechste Punkt im Korridor ueber 5000 ft MSL, nimmt die
+   App 2000 ft - das ist die uebliche Wahl im Gebirge, aber eine Regel dieser App und
+   keine Vorschrift. Was rechtlich gilt, steht in SERA.5005(f): ueber Menschenansammlungen
+   1000 ft ueber dem hoechsten Hindernis im Umkreis von 600 m, sonst 500 ft ueber Grund.
+
+   Hindernisse: nur wenn die openAIP-Hindernisdaten geladen sind. Sonst rechnet die Zahl
+   allein mit dem Gelaende - und ein 200 m hoher Mast steht in keinem Hoehenmodell. Die
+   Anzeige sagt beides ausdruecklich, denn eine Mindesthoehe ohne Masten ist keine. */
+const MSA_QUER_NM = 5;
+const MSA_LAENGS_KM = 2;
+const MSA_GEBIRGE_FT = 5000;
+const MSA_QUER = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1];
+
+/* Abstand eines Punktes zur Strecke a-b, in km, und ob er laengs ueberhaupt dazwischen
+   liegt. Ebene Naeherung - auf 10 NM Korridorbreite ist der Fehler belanglos. */
+function querAbstandKm(lat, lon, a, b) {
+  const kx = 111.2 * Math.cos((a.lat + b.lat) / 2 * Math.PI / 180);
+  const ax = 0, ay = 0;
+  const bx = (b.lon - a.lon) * kx, by = (b.lat - a.lat) * 111.2;
+  const px = (lon - a.lon) * kx, py = (lat - a.lat) * 111.2;
+  const len2 = bx * bx + by * by;
+  if (!(len2 > 0)) return { quer: Math.hypot(px, py), t: 0 };
+  const t = ((px - ax) * bx + (py - ay) * by) / len2;
+  const cx = bx * t, cy = by * t;
+  return { quer: Math.hypot(px - cx, py - cy), t };
+}
+
+function msaAbschnitt(a, b) {
+  const laengeKm = haversineKm(a.lat, a.lon, b.lat, b.lon);
+  if (!(laengeKm > 0)) return null;
+  const brg = bearingDeg(a.lat, a.lon, b.lat, b.lon);
+  const querKm = MSA_QUER_NM / NM_PER_KM;
+  const schritte = Math.max(2, Math.ceil(laengeKm / MSA_LAENGS_KM));
+  let maxM = -Infinity, luecken = 0, proben = 0, wo = null;
+  for (let i = 0; i <= schritte; i++) {
+    const mitte = punktAus(a.lat, a.lon, brg, laengeKm * i / schritte);
+    for (const f of MSA_QUER) {
+      const q = f === 0 ? mitte
+        : punktAus(mitte.lat, mitte.lon, (brg + (f > 0 ? 90 : 270) + 360) % 360, Math.abs(f) * querKm);
+      const h = terrainAt(q.lat, q.lon);
+      proben++;
+      if (!Number.isFinite(h)) { luecken++; continue; }
+      if (h > maxM) { maxM = h; wo = q; }
+    }
+  }
+  if (!Number.isFinite(maxM)) return null;
+  /* Hindernisse im selben Korridor, falls geladen. Spitze ueber NN nimmt die App aus
+     elevM; fehlt die, aus Gelaende am Mastfuss plus Hoehe ueber Grund. Hat ein Mast
+     beides nicht, zaehlt er als unsicher und wird genannt, aber nicht gerechnet. */
+  let hMax = -Infinity, hWas = null, hUnsicher = 0;
+  const hatHind = Array.isArray(state.hindAll) && state.hindAll.length > 0;
+  if (hatHind) {
+    for (const o of state.hindAll) {
+      const d = querAbstandKm(o.lat, o.lon, a, b);
+      if (d.t < -0.02 || d.t > 1.02 || d.quer > querKm) continue;
+      let top = Number.isFinite(o.elevM) ? o.elevM : NaN;
+      if (!Number.isFinite(top) && Number.isFinite(o.hoeheM)) {
+        const g = terrainAt(o.lat, o.lon);
+        if (Number.isFinite(g)) top = g + o.hoeheM;
+      }
+      if (!Number.isFinite(top)) { hUnsicher++; continue; }
+      if (top > hMax) { hMax = top; hWas = o; }
+    }
+  }
+  const hoechsteM = Math.max(maxM, Number.isFinite(hMax) ? hMax : -Infinity);
+  const ausHindernis = Number.isFinite(hMax) && hMax > maxM;
+  const hoechsteFt = hoechsteM * FT_PER_M;
+  const zuschlag = hoechsteFt >= MSA_GEBIRGE_FT ? 2000 : 1000;
+  return {
+    ft: Math.ceil((hoechsteFt + zuschlag) / 100) * 100,
+    hoechsteFt, zuschlag, ausHindernis, hWas, hUnsicher, hatHind,
+    luecken, proben, gelaendeFt: maxM * FT_PER_M, wo,
+  };
+}
+
+/* Einmal je Route rechnen, nicht bei jedem Neuzeichnen: die Tastpunkte kosten zwar
+   wenig, aber renderLegs laeuft oft. */
+function msaAlle(wp) {
+  const schl = wp.map((w) => `${w.lat.toFixed(4)},${w.lon.toFixed(4)}`).join('|')
+    + `|${Array.isArray(state.hindAll) ? state.hindAll.length : 0}`;
+  if (state.msaKey === schl && state.msaListe) return state.msaListe;
+  const out = [];
+  for (let k = 0; k < wp.length - 1; k++) out.push(msaAbschnitt(wp[k], wp[k + 1]));
+  state.msaKey = schl; state.msaListe = out;
+  return out;
+}
+
 function renderLegs() {
   const box = document.getElementById('legs');
   if (!box) return;
@@ -3204,16 +3300,38 @@ function renderLegs() {
   const wp = r.waypoints;
   const rows = [];
   let sumNM = 0, sumMin = 0;
+  const msa = msaAlle(wp);
+  let msaLuecken = 0, msaGebirge = false;
   for (let k = 0; k < wp.length - 1; k++) {
     const a = wp[k], b = wp[k + 1];
     const nm = (b.s - a.s) * NM_PER_KM;
     const min = eta ? (eta.t[idxAt(b.s)] - eta.t[idxAt(a.s)]) * 60 : nm / tas * 60;
     sumNM += nm; sumMin += min;
-    rows.push(`<tr><td>${escHtml(a.code)} → ${escHtml(b.code)}</td><td>${fmtInt(bearingDeg(a.lat, a.lon, b.lat, b.lon))}°</td><td>${fmtNum(nm, 1)}</td><td>${fmtInt(min)}</td><td>${fmtNum(sumNM, 1)}</td><td>${fmtInt(sumMin)}</td></tr>`);
+    const m = msa[k];
+    if (m && m.luecken) msaLuecken += m.luecken;
+    if (m && m.zuschlag === 2000) msaGebirge = true;
+    const mz = m
+      ? `<td title="${escHtml(`Höchster Punkt im Korridor ${fmtInt(m.hoechsteFt)} ft MSL`
+          + (m.ausHindernis ? ` (Hindernis${m.hWas && m.hWas.name ? ': ' + m.hWas.name : ''})` : ' (Gelände)')
+          + ` + ${m.zuschlag} ft Zuschlag`
+          + (m.luecken ? `, ${m.luecken} von ${m.proben} Tastpunkten ohne Höhendaten` : ''))}">`
+        + `<b>${fmtInt(m.ft)}</b>${m.luecken ? ' <span style="color:#b45309">?</span>' : ''}`
+        + `${m.ausHindernis ? ' <span title="Hindernis höher als das Gelände">⚑</span>' : ''}</td>`
+      : '<td title="Keine Höhendaten für diesen Abschnitt">–</td>';
+    rows.push(`<tr><td>${escHtml(a.code)} → ${escHtml(b.code)}</td><td>${fmtInt(bearingDeg(a.lat, a.lon, b.lat, b.lon))}°</td><td>${fmtNum(nm, 1)}</td><td>${fmtInt(min)}</td>${mz}<td>${fmtNum(sumNM, 1)}</td><td>${fmtInt(sumMin)}</td></tr>`);
   }
+  const msaHind = Array.isArray(state.hindAll) && state.hindAll.length > 0;
   document.getElementById('legsSum').textContent = `Strecke und Export · ${fmtInt(sumNM)} NM · ${hm(sumMin / 60)}`;
-  box.innerHTML = `<table><thead><tr><th>Abschnitt</th><th>Kurs</th><th>NM</th><th>min</th><th>Summe NM</th><th>Summe min</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+  box.innerHTML = `<table><thead><tr><th>Abschnitt</th><th>Kurs</th><th>NM</th><th>min</th><th title="Mindesthöhe: höchster Punkt im Korridor plus Zuschlag">Mind. ft</th><th>Summe NM</th><th>Summe min</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
     + `<div class="legnote">${eta ? 'Zeit mit Wind aus dem Modell (Plan-Höhe)' : `Zeit ohne Wind, mit ${tas} kt TAS`} · Kurs rechtweisend${eta ? ` · Ø Wind längs Strecke ${meanComp(eta.comp) >= 0 ? '+' : ''}${fmtNum(meanComp(eta.comp), 0)} kt (+ = Rückenwind)` : ''}</div>`
+    + `<div class="legnote"><b>Mind. ft</b> = höchster Punkt im Korridor 5 NM links und rechts der Kurslinie, `
+      + `plus ${msaGebirge ? '1000 ft, im Gebirge (über 5000 ft) 2000 ft' : '1000 ft'}, aufgerundet auf volle 100 ft. `
+      + (msaHind
+          ? 'Gelände <b>und</b> Hindernisse aus openAIP; ⚑ heisst, ein Hindernis ist höher als das Gelände. '
+          : '<b style="color:#b45309">Nur Gelände – Masten, Seilbahnen und Windräder sind nicht enthalten.</b> Dafür die Hindernisse laden (openAIP-Schlüssel in den Einstellungen). ')
+      + (msaLuecken ? '<b style="color:#b45309">Ein ? heisst: für einen Teil des Korridors fehlen Höhendaten, der Wert ist dann eine Untergrenze.</b> ' : '')
+      + 'Abgetastet wird ein Raster alle 2 km längs und an 7 Stellen quer – ein schmaler Grat dazwischen kann durchrutschen. '
+      + 'Planungshilfe, kein amtliches Minimum: rechtlich gelten die Mindesthöhen nach SERA.5005(f) und die Angaben der ICAO-Karte.</div>'
     + (() => {
       if (!full) return '';
       const key = `${r.samples.length}|${state.stepIdx}|${tas}|${r.waypoints.map((w) => w.code).join(',')}`;
