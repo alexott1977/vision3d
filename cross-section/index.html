@@ -6854,7 +6854,67 @@ function pfadFrei(sp, sKm, gelaendeM) {
    DR 400 zeigt 667 ft/min bis 3000 ft, aber nur 353 ft/min zwischen 5500 und 8500 ft.
    Das TOC liegt also in der Regel weiter draussen als hier gezeichnet, nicht naeher.
    Deshalb steht die verwendete Rate am Schild. */
+/* Steigdaten des gewaehlten Musters. Die Hauptseite legt sie beim Wechsel ab; beide
+   Seiten liegen auf derselben Herkunft und teilen sich den Speicher. Fehlt der Eintrag
+   (Querschnittseite allein geoeffnet, noch nie ein Muster gewaehlt), bleibt es beim
+   Wert im Feld. */
+function acSteig() {
+  try {
+    const r = JSON.parse(localStorage.getItem('vision3d.acSteig') || 'null');
+    return r && typeof r === 'object' ? r : null;
+  } catch (e) { return null; }
+}
+
+/* Steigstrecke aus einer Handbuchtabelle. Die Tabelle gibt Strecke ab Meereshoehe je
+   Druckhoehe; gesucht ist die Strecke von der Platzhoehe bis zur Plan-Hoehe, also die
+   Differenz zweier Tabellenwerte. Zwischen den Zeilen wird geradlinig geschaetzt,
+   unterhalb der ersten Zeile von null an.
+
+   Das ist deutlich ehrlicher als eine feste Rate: die Steigleistung faellt mit der
+   Hoehe, und genau das steckt in der Tabelle. Ueber die letzte Zeile hinaus wird nicht
+   verlaengert - dort endet, was das Handbuch sagt. */
+function steigAusTabelle(tab, vonFt, bisFt) {
+  if (!Array.isArray(tab) || !tab.length) return null;
+  const r = tab.filter((x) => Number.isFinite(x.ft) && Number.isFinite(x.km))
+               .sort((a, b) => a.ft - b.ft);
+  if (!r.length) return null;
+  const kmBei = (ft) => {
+    if (ft <= 0) return 0;
+    if (ft <= r[0].ft) return (ft / r[0].ft) * r[0].km;          // von null bis zur ersten Zeile
+    for (let i = 0; i < r.length - 1; i++) {
+      if (ft <= r[i + 1].ft) {
+        const f = (ft - r[i].ft) / (r[i + 1].ft - r[i].ft);
+        return r[i].km + f * (r[i + 1].km - r[i].km);
+      }
+    }
+    return null;                                                  // ueber die Tabelle hinaus
+  };
+  const a = kmBei(vonFt), b = kmBei(bisFt);
+  if (a === null || b === null) return null;
+  const km = b - a;
+  return km > 0 ? km : null;
+}
+
+/* Das Feld "Steigen" aus den Flugzeugdaten vorbelegen. Nur beim Wechsel des Musters,
+   damit eine eigene Eingabe nicht bei jedem Zeichnen ueberschrieben wird: wer 700
+   eintippt, soll 700 behalten, bis er das Flugzeug wechselt. Hat das Muster eine
+   Handbuchtabelle, rechnet TOC ohnehin daraus - das Feld zeigt dann nur die Rate am
+   Boden als Anhalt. */
+function steigFeldFuellen() {
+  const el = document.getElementById('steigFpm');
+  if (!el) return;
+  const ac = acSteig();
+  if (!ac || !(ac.fpm > 0)) return;
+  if (state.steigFuerMuster === ac.id) return;
+  state.steigFuerMuster = ac.id;
+  el.value = String(Math.round(ac.fpm));
+  const lab = el.closest('label');
+  if (lab) lab.title = `Aus den Flugzeugdaten: ${ac.name || ac.id}`
+    + (ac.tab ? ' - TOC rechnet aus der Steigflugtabelle des Handbuchs' : '');
+}
+
 function steigProfil(sdRoh, samplesRoh, NRoh) {
+  steigFeldFuellen();
   if (!state.route) return null;
   const samples = samplesRoh || state.route.samples;
   if (!samples || !samples.length) return null;
@@ -6871,10 +6931,19 @@ function steigProfil(sdRoh, samplesRoh, NRoh) {
   if (!(fpm > 0) || !(kt > 0)) return null;
   const aufM = planM - startM;
   if (!(aufM > 0)) return null;                       // Plan-Hoehe liegt nicht ueber dem Platz
+  const gesamt = state.route.length;
+  // Erst die Handbuchtabelle, wenn das Muster eine hat - sie kennt die abnehmende Rate
+  const ac = acSteig();
+  const ausTab = ac && ac.tab
+    ? steigAusTabelle(ac.tab, startM * FT_PER_M, planM * FT_PER_M) : null;
+  if (ausTab !== null) {
+    return { sToc: ausTab, startM, planM, fpm, kt, minuten: NaN,
+             quelle: 'tabelle', acName: ac.name || '', ueberZiel: ausTab > gesamt };
+  }
   const minuten = (aufM * FT_PER_M) / fpm;
   const sToc = (kt / NM_PER_KM) * (minuten / 60);     // Knoten -> km/h -> km
-  const gesamt = state.route.length;
-  return { sToc, startM, planM, fpm, kt, minuten, ueberZiel: sToc > gesamt };
+  return { sToc, startM, planM, fpm, kt, minuten, quelle: 'rate',
+           acName: ac ? (ac.name || '') : '', ueberZiel: sToc > gesamt };
 }
 
 function sinkProfil(sdRoh, samplesRoh, NRoh) {
@@ -9539,7 +9608,8 @@ function drawSection(opts = {}) {
       if (unten) haloText(ctx, unten, x, padT + 52, farbe, '10px system-ui, sans-serif');
     };
     if (stp && !stp.ueberZiel)
-      marke(stp.sToc, 'TOC', '#ffd166', `${fmtInt(stp.fpm)} ft/min`);
+      marke(stp.sToc, 'TOC', '#ffd166',
+        stp.quelle === 'tabelle' ? 'Handbuch' : `${fmtInt(stp.fpm)} ft/min`);
     if (sp && sp.sichtbar)
       marke(sp.sTod, 'TOD', sp.stoss.length ? '#ec4647' : '#00b894', `${fmtInt(sp.fpm)} ft/min`);
   } catch (e) {
