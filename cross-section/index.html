@@ -3416,6 +3416,15 @@ function renderLegs() {
   if (!r || !r.waypoints || r.waypoints.length < 2 || !r.samples) { box.hidden = true; box.replaceChildren(); return; }
   const tas = Math.max(30, Number(el.tas.value) || 120);
   const full = wxHier() && state.secFor === r;   // Querschnitt gerechnet? Beim Planen nur Kurs, Strecke und Zeit ohne Wind
+  /* Laeuft Direct-To, ist der Querschnitt fuer die Gerade gerechnet, nicht fuer diese
+     Tabelle. Dann stehen hier Zeiten ohne Wind - das sagen wir auch, statt die Windwerte
+     von vorhin als aktuell auszugeben. */
+  const direktHinweis = state.direct && state.direct.route
+    ? `<div class="legnote" style="border-left:3px solid ${DIRECT_FARBE};padding-left:7px">`
+      + `Direct To ${escHtml(state.direct.name)} läuft: Karte und Querschnitt zeigen die `
+      + `Direktstrecke. Diese Tabelle gilt weiter für die geplante Route, und ihre Zeiten `
+      + `sind ohne Wind gerechnet, weil der Querschnitt gerade für die Gerade gilt.</div>`
+    : '';
   const eta = full && state.eta && state.eta.t && state.eta.t.length === r.samples.length ? state.eta : null;
   const wp = r.waypoints;
   const rows = [];
@@ -3442,7 +3451,7 @@ function renderLegs() {
   }
   const msaHind = Array.isArray(state.hindAll) && state.hindAll.length > 0;
   document.getElementById('legsSum').textContent = `Strecke und Export · ${fmtInt(sumNM)} NM · ${hm(sumMin / 60)}`;
-  box.innerHTML = `<table><thead><tr><th>Abschnitt</th><th>Kurs</th><th>NM</th><th>min</th><th title="Mindesthöhe: höchster Punkt im Korridor plus Zuschlag">Mind. ft</th><th>Summe NM</th><th>Summe min</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+  box.innerHTML = direktHinweis + `<table><thead><tr><th>Abschnitt</th><th>Kurs</th><th>NM</th><th>min</th><th title="Mindesthöhe: höchster Punkt im Korridor plus Zuschlag">Mind. ft</th><th>Summe NM</th><th>Summe min</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
     + `<div class="legnote">${eta ? 'Zeit mit Wind aus dem Modell (Plan-Höhe)' : `Zeit ohne Wind, mit ${tas} kt TAS`} · Kurs rechtweisend${eta ? ` · Ø Wind längs Strecke ${meanComp(eta.comp) >= 0 ? '+' : ''}${fmtNum(meanComp(eta.comp), 0)} kt (+ = Rückenwind)` : ''}</div>`
     + `<div class="legnote"><b>Mind. ft</b> = höchster Punkt im Korridor 5 NM links und rechts der Kurslinie, `
       + `plus ${msaGebirge ? '1000 ft, im Gebirge (über 5000 ft) 2000 ft' : '1000 ft'}, aufgerundet auf volle 100 ft. `
@@ -4213,8 +4222,15 @@ function gelaendeAufStrecke(samples) {
   });
 }
 
-function stepData(stepIdx) {
-  let sd = state.stepCache.get(stepIdx);
+function stepData(stepIdx, rt) {
+  /* rt: die Strecke, fuer die das Profil gilt. Ohne Angabe die geplante Route.
+     Die Direktstrecke bekommt einen EIGENEN Zwischenspeicher, nicht einen gemeinsamen
+     mit zusammengesetztem Schluessel: sie wird beim Fliegen immer wieder neu gebaut,
+     und ein Speicher, der nur nach Zeitschritt schluesselt, gaebe sonst das Profil der
+     falschen Strecke aus - still und ohne dass man es dem Bild ansieht. */
+  const route = rt || state.route;
+  const cache = (rt && rt !== state.route) ? directStepCache() : state.stepCache;
+  let sd = cache.get(stepIdx);
   if (sd) return sd;
   const m = state.manifest;
   // Ohne Wetter für diese Strecke bleibt das Gelände: die Wetterfelder des Pakets gelten hier
@@ -4222,16 +4238,16 @@ function stepData(stepIdx) {
   // Wetter sind über wxHier() abgeschaltet; Kamera, Höhenprofil und Geländewarnung brauchen
   // aber weiterhin sd.terrain, deshalb dieser abgespeckte Satz.
   if (!wxHier()) {
-    const terrain = gelaendeAufStrecke(state.route.samples);
+    const terrain = gelaendeAufStrecke(route.samples);
     sd = { step: 0, pstep: 0, N: terrain.length, terrain, vals: null, gh: null, zero: null,
       hang: null, soar: null, wx: null, layers: null, rain: null, clc: null, ceil: null,
       cloudSrc: null, hg: null, ohneWx: true, valCache: new Map() };
-    state.stepCache.set(stepIdx, sd);
+    cache.set(stepIdx, sd);
     return sd;
   }
   const step = m.steps_h[stepIdx];
   const pstep = nearestPressureStep(m, step);
-  const samples = state.route.samples;
+  const samples = route.samples;
   const N = samples.length;
   const gC = m.grids.coarse, gF = m.grids.fine;
 
@@ -4317,7 +4333,7 @@ function stepData(stepIdx) {
   const ceil = ceilArr ? Float64Array.from(samples, (p) => ceilAt(ceilArr, p.lat, p.lon, gC)) : null;
   const clc = cloudH ? { h: cloudH, cov: perH('CLC'), qc: perH('QC') } : null;
   sd = { step, pstep, N, terrain, vals, gh, zero, hang, soar, wx, layers, rain, clc, ceil, cloudSrc, hg: null, valCache: new Map() };
-  state.stepCache.set(stepIdx, sd);
+  cache.set(stepIdx, sd);
   return sd;
 }
 
@@ -4518,8 +4534,8 @@ function valuesFor(layer, sd) {
 }
 
 // Flugzeit mit Wind auf Plan-Hoehe: Bodengeschwindigkeit = TAS + Rueckenwind-Komponente
-function computeEta(sd, planM, tas) {
-  const samples = state.route.samples;
+function computeEta(sd, planM, tas, smRoh) {
+  const samples = smRoh || state.route.samples;
   const N = samples.length;
   const hg = Number.isFinite(planM) ? getHg(sd) : null;
   const i = Number.isFinite(planM) ? Math.round(planM / ALT_STEP_M) : -1;
@@ -4547,8 +4563,8 @@ function computeEta(sd, planM, tas) {
   return { t, comp, total: acc };
 }
 
-function idxAt(s) {
-  const samples = state.route.samples;
+function idxAt(s, rt) {
+  const samples = (rt || state.route).samples;
   let j = 0;
   while (j < samples.length - 1 && samples[j].s < s) j++;
   return j;
@@ -4807,8 +4823,8 @@ function skyTexture(sd, g) {
   return c;
 }
 // Niederschlag: Dichte der Tropfen und Flocken nach mm/h, Schnee wird unter der 0-°C-Grenze zu Regen, Neigung nach dem Wind
-function skyRain(ctx, sd, g, xOf, yOf) {
-  const hg = getHg(sd), sm = state.route.samples, N = sd.N, P = [];
+function skyRain(ctx, sd, g, xOf, yOf, smRoh) {
+  const hg = getHg(sd), sm = smRoh || state.route.samples, N = sd.N, P = [];
   for (let j = 0; j < N; j++) P.push(skyPrecip(sd, j));
   state.rainMaxSec = 0;
   if (!P.some(Boolean)) return;
@@ -4862,7 +4878,8 @@ function skyRain(ctx, sd, g, xOf, yOf) {
   });
 }
 // Beschriftung der Wolkenschichten: Bedeckung, Unter- und Obergrenze in ft über dem Meer
-function skyLabels(ctx, sd, g, xOf, yOf, taken) {
+function skyLabels(ctx, sd, g, xOf, yOf, taken, smRoh) {
+  const smL = smRoh || state.route.samples;
   const font = '700 11px system-ui, sans-serif', cells = Math.max(1, Math.round(g.W / 165)), ft = (m) => fmtInt(Math.round(m * FT_PER_M / 100) * 100), top = topRealM();
   ctx.save(); ctx.font = font;
   for (let n = 0; n < cells; n++) {
@@ -4878,7 +4895,7 @@ function skyLabels(ctx, sd, g, xOf, yOf, taken) {
       const okt = OV_OKTA.find((o) => e.cov >= o[0]);
       if (!okt) continue;
       const text = e.top < top ? `${okt[2]} ${ft(e.base)}–${ft(e.top)} ft` : `${okt[2]} ab ${ft(e.base)} ft`, hw = ctx.measureText(text).width / 2 + 4;
-      const x = clamp(xOf(state.route.samples[j].s), g.padL + hw, g.padL + g.W - hw), mid = (Math.max(yOf(top), yOf(e.top)) + yOf(e.base)) / 2 + 4;
+      const x = clamp(xOf(smL[j].s), g.padL + hw, g.padL + g.W - hw), mid = (Math.max(yOf(top), yOf(e.top)) + yOf(e.base)) / 2 + 4;
       const y = [mid, yOf(e.base) + 13, yOf(e.top) - 5, mid + 16, mid - 16].find((v) => v > g.padT + 12 && v < yOf(sd.terrain[j]) - 4 && !taken.some((t) => Math.abs(t.x - x) < t.hw + hw && Math.abs(t.y - v) < 14));
       if (y === undefined) continue;
       taken.push({ x, y, hw });
@@ -4922,10 +4939,10 @@ const OV_OKTA = [[0.9375, [92, 92, 92], 'OVC', 'bedeckt, 8/8'], [0.5625, [130, 1
 const OV_ICE = { [ICE_MOD]: [255, 255, 125], [ICE_SEV]: [255, 125, 125], [ICE_SLD]: [214, 0, 150] };
 const rgb = (c) => `rgb(${c.join(',')})`;
 // Himmel, Wolken und Vereisung der ganzen Strecke als Bild; der Zoom schneidet nur aus
-function overTexture(sd) {
+function overTexture(sd, totalRoh) {
   const top = topRealM();
   if (sd.ovTex && sd.ovTop === top) return sd.ovTex;
-  const N = sd.N, cov = cloudCover(sd), ice = valuesFor('icing', sd), total = state.route.length;
+  const N = sd.N, cov = cloudCover(sd), ice = valuesFor('icing', sd), total = totalRoh || state.route.length;
   const w = Math.round(clamp(N * 2, 600, 1600)), h = 480;
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -4949,8 +4966,8 @@ function overTexture(sd) {
   return c;
 }
 // Linien gleicher Temperatur (Marching Squares) mit Beschriftung: 0 °C grün, darunter blau, darüber rot
-function drawIsotherms(ctx, sd, xOf, yOf, vA, vB) {
-  const N = sd.N, T = getHg(sd).T, sm = state.route.samples;
+function drawIsotherms(ctx, sd, xOf, yOf, vA, vB, smRoh) {
+  const N = sd.N, T = getHg(sd).T, sm = smRoh || state.route.samples;
   const dj = Math.max(1, Math.round(N / 260)), di = 2, maxI = Math.min(ROWS - 1 - di, Math.ceil(topRealM() / ALT_STEP_M));
   for (const lev of [20, 10, 0, -10, -20, -30, -40]) {
     const K = lev + 273.15, path = new Path2D();
@@ -5868,9 +5885,9 @@ async function loadGaforRoute(r, how) {
 }
 
 // Bounding-Box der Route: [minLat, maxLat, minLon, maxLon]
-function routeBox() {
+function routeBox(rt) {
   let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
-  for (const p of state.route.samples) {
+  for (const p of (rt || state.route).samples) {
     minLat = Math.min(minLat, p.lat); maxLat = Math.max(maxLat, p.lat);
     minLon = Math.min(minLon, p.lon); maxLon = Math.max(maxLon, p.lon);
   }
@@ -5878,11 +5895,17 @@ function routeBox() {
 }
 
 // Lufträume, die die Route schneiden, mit den Stützpunkten darin (einmal je Route berechnet)
-function asRouteHits() {
-  if (!state.route) return [];
-  if (state.asHits && state.asHitsRoute === state.route) return state.asHits;
-  const sm = state.route.samples;
-  const [minLat, maxLat, minLon, maxLon] = routeBox();
+function asRouteHits(rt) {
+  const route = rt || state.route;
+  if (!route) return [];
+  const direkt = route !== state.route;
+  /* Die Indizes zeigen in die Proben GENAU DIESER Strecke. Sie mit einem Profil der
+     anderen zu mischen hiesse, Luftraeume an falschen Stellen zu zeichnen - deshalb
+     zwei getrennte Speicher statt eines. */
+  if (!direkt && state.asHits && state.asHitsRoute === route) return state.asHits;
+  if (direkt && state.asHitsD && state.asHitsDRoute === route) return state.asHitsD;
+  const sm = route.samples;
+  const [minLat, maxLat, minLon, maxLon] = routeBox(route);
   const m = 0.15;
   const list = [];
   for (const a of state.airspacesAll || []) {
@@ -5896,8 +5919,8 @@ function asRouteHits() {
     }
     if (idx.length) list.push({ a, idx });
   }
-  state.asHits = list;
-  state.asHitsRoute = state.route;
+  if (direkt) { state.asHitsD = list; state.asHitsDRoute = route; }
+  else { state.asHits = list; state.asHitsRoute = route; }
   return list;
 }
 
@@ -5943,8 +5966,8 @@ function countriesFor(box) {
 const AS_FILL = 0.07;          // Füllung: gerade sichtbar, verdeckt nichts
 const AS_LABEL_MIN_H = 17;     // darunter passt kein Name in den Kasten
 const AS_LABEL_MIN_W = 34;
-function drawAirspaces(ctx, sd, xOf, yOf, samples, planM) {
-  const hits = asRouteHits();
+function drawAirspaces(ctx, sd, xOf, yOf, samples, planM, rt) {
+  const hits = asRouteHits(rt);
   const onPlan = [], labels = [], bars = [];   // Namen, die sich überdecken, entfallen
   const kasten = [];                            // Namen an den Kastenoberkanten
   ctx.save();
@@ -6094,14 +6117,14 @@ const SHEAR_KT1000 = KT_PER_MS * 0.3048;   // m/s je km → kt je 1.000 ft
 const ICE_TXT = ['keine', 'leicht', 'mäßig', 'stark', 'gefrierender Regen / große Tropfen (SLD)'];
 const ft100 = (m) => `${fmtInt(Math.round(m * FT_PER_M / 100) * 100)} ft`;
 // Modellwerte in Spalte j auf Höhe z (m MSL); null unter dem Gelände oder außerhalb des Höhenbereichs
-function wxPoint(sd, j, z) {
+function wxPoint(sd, j, z, smRoh) {
   const i = Math.round(z / ALT_STEP_M);
   if (!(z >= sd.terrain[j]) || i < 0 || i >= ROWS) return null;
   const k = i * sd.N + j, hg = getHg(sd);
   const at = (a) => (Number.isFinite(a[k]) ? a[k] : a[k + sd.N]);   // knapp über Grund: nächste Zeile darüber
   const U = at(hg.U), V = at(hg.V), T = at(hg.T);
   if (!Number.isFinite(U) || !Number.isFinite(V) || !Number.isFinite(T)) return null;
-  const th = toRad(state.route.samples[j].track);
+  const th = toRad((smRoh || state.route.samples)[j].track);
   const hang = valuesFor('hang', sd)[k], lift = valuesFor('lift', sd)[k];
   const ice = valuesFor('icing', sd)[k] || 0, tc = T - 273.15;
   const cloud = sd.clc ? (cloudCover(sd)[k] >= 0.1 ? cloudCover(sd)[k] : 0) : Math.max(0, ...cloudEnvelopes(sd, j).filter((e) => e.cov >= 0.1 && z >= e.base && z <= e.top).map((e) => e.cov));
@@ -6118,9 +6141,9 @@ const windTxt = (p) => `${String(Math.round(p.dir / 10) * 10 || 360).padStart(3,
 // Gefahren an der Stelle j für die Höhe z: lv 0 unauffällig, 1 Vorsicht, 2 gefährlich.
 // Grenzen: Sicht 1,5/5 km und 1.000 ft Abstand zu Wolken wie VFR-Minima (SERA.5001); Scherung ab 5 kt je 1.000 ft:
 // Turbulenz wahrscheinlich (FAA AC 00-30C, dort für Klarluft); Wind ab 30 kt in der Höhe: FAA AIM, Gebirgsflug.
-function dangersAt(sd, j, z, p, validMs) {
+function dangersAt(sd, j, z, p, validMs, smRoh) {
   const out = [], add = (lv, name, text) => out.push({ lv, name, text });
-  const sm = state.route.samples, code = sd.wx ? sd.wx.code[j] : NaN, kind = wxKind(code);
+  const sm = smRoh || state.route.samples, code = sd.wx ? sd.wx.code[j] : NaN, kind = wxKind(code);
   const agl = (z - sd.terrain[j]) * FT_PER_M;
   add(agl < 500 ? 2 : agl < 1000 ? 1 : 0, 'Gelände', agl < 0 ? `Flughöhe liegt ${fmtInt(-agl)} ft unter dem Gelände` : `${fmtInt(agl)} ft über Grund`);
   if (sd.wx) {
@@ -6169,9 +6192,9 @@ function dangersAt(sd, j, z, p, validMs) {
   return out.sort((a, b) => b.lv - a.lv);
 }
 // Lufträume an der Stelle j: zuerst die auf Flughöhe, dann nach Abstand
-function airspacesAt(sd, j, z) {
+function airspacesAt(sd, j, z, rt) {
   const seen = new Set(), list = [];
-  for (const { a, idx } of asRouteHits()) {
+  for (const { a, idx } of asRouteHits(rt)) {
     if (!idx.includes(j)) continue;
     const g = sd.terrain[j], lo = a.lo.agl ? g + a.lo.m : a.lo.m, hi = a.hi.agl ? g + a.hi.m : a.hi.m;
     const key = `${a.name}|${fmtAsLimit(a.loRaw)}|${fmtAsLimit(a.hiRaw)}`;
@@ -6233,15 +6256,16 @@ function showSectionInfo(px, py, clientX, clientY) {
   hideSectionPop();
   const L = state.layout;
   if (!L || !state.route || !wxHier()) return;
-  const samples = state.route.samples, total = state.route.length;
+  const R = zeigRoute();
+  const samples = R.samples, total = R.length;
   const s = clamp(L.vA + ((px - L.padL) / L.W) * L.len, 0, total);
   const mClick = Math.max(0, L.top * (1 - (py - L.padT) / L.H));
   let j = 0, best = Infinity;
   samples.forEach((p, k) => { const d = Math.abs(p.s - s); if (d < best) { best = d; j = k; } });
-  const sd = stepData(state.stepIdx);
+  const sd = stepData(state.stepIdx, R);
   const planFt = Number(el.alt.value), z = planFt > 0 ? planFt / FT_PER_M : mClick;
   const validMs = Date.parse(state.manifest.run_iso) + sd.step * 3600e3;
-  const p = wxPoint(sd, j, z), dng = dangersAt(sd, j, z, p, validMs);
+  const p = wxPoint(sd, j, z, samples), dng = dangersAt(sd, j, z, p, validMs, samples);
   const box = document.createElement('div');
   box.className = 'secpop';
   box.setAttribute('role', 'dialog');
@@ -6252,7 +6276,7 @@ function showSectionInfo(px, py, clientX, clientY) {
   const zero = sd.zero && Number.isFinite(sd.zero[j]) ? sd.zero[j] : freezingLevelM(sd, j);
   // Oben die beiden Höhen nebeneinander: die geplante und die gedrückte
   const heights = [['Flughöhe', z, p]];
-  if (Math.abs(mClick - z) * FT_PER_M >= 300) heights.push(['Gedrückt', mClick, wxPoint(sd, j, mClick)]);
+  if (Math.abs(mClick - z) * FT_PER_M >= 300) heights.push(['Gedrückt', mClick, wxPoint(sd, j, mClick, samples)]);
   const line = (name, f) => `<tr><th>${name}</th>${heights.map(([, , q]) => `<td>${q ? f(q) : '–'}</td>`).join('')}</tr>`;
   const table = `<table class="hts"><thead><tr><th></th>${heights.map(([n, h]) => `<td>${n}<br><b>${ft100(h)}</b></td>`).join('')}</tr></thead><tbody>`
     + (heights.some(([, h]) => h < sd.terrain[j]) ? `<tr><th></th>${heights.map(([, h]) => `<td>${h < sd.terrain[j] ? 'unter dem Gelände' : ''}</td>`).join('')}</tr>` : '')
@@ -6283,11 +6307,11 @@ function showSectionInfo(px, py, clientX, clientY) {
     box.style.top = `${Math.max(8, top)}px`;
   };
   const fillAs = () => {
-    const list = airspacesAt(sd, j, z), show = list.slice(0, 8);
+    const list = airspacesAt(sd, j, z, R), show = list.slice(0, 8);
     box.querySelector('.aslist').innerHTML = show.map(({ a, d }) => {
       const cls = a.cls === 7 ? 'gesperrt/beschränkt' : a.cls === 8 ? 'ohne ICAO-Klasse' : `Klasse ${AS_CLASS_NAME[a.cls] || '–'}`;
       const where = d === 0 ? '<em>⚠ auf Flughöhe</em>' : `${fmtInt(Math.abs(d) * FT_PER_M)} ft ${d > 0 ? 'über' : 'unter'} dir`;
-      return `<div class="asitem"><i style="background:rgb(${(AS_CLASS_COL[a.cls] || AS_DEFAULT_COL).join(',')})"></i><b>${escHtml(a.name)}</b> ${where}<div>${escHtml(cls)} · ${escHtml(fmtAsLimit(a.loRaw))} bis ${escHtml(fmtAsLimit(a.hiRaw))}<br>${escHtml(asRadio(a, state.route.samples[j]).text ? `Funk: ${asRadio(a, state.route.samples[j]).text}` : 'Funk: nicht in den Daten')}${asAipLink(a) ? ` · <a href="${asAipLink(a)}" target="_blank" rel="noopener">Anflugfrequenz bei aip.aero</a>` : ''}</div></div>`;
+      return `<div class="asitem"><i style="background:rgb(${(AS_CLASS_COL[a.cls] || AS_DEFAULT_COL).join(',')})"></i><b>${escHtml(a.name)}</b> ${where}<div>${escHtml(cls)} · ${escHtml(fmtAsLimit(a.loRaw))} bis ${escHtml(fmtAsLimit(a.hiRaw))}<br>${escHtml(asRadio(a, samples[j]).text ? `Funk: ${asRadio(a, samples[j]).text}` : 'Funk: nicht in den Daten')}${asAipLink(a) ? ` · <a href="${asAipLink(a)}" target="_blank" rel="noopener">Anflugfrequenz bei aip.aero</a>` : ''}</div></div>`;
     }).join('') + (list.length > show.length ? `<div class="small">und ${list.length - show.length} weitere, weiter entfernt in der Höhe</div>` : '') || '<div class="row">keine</div>';
   };
   const fillWarn = () => {
@@ -6389,8 +6413,67 @@ function directLaden() {
     if (!d || d.fuer !== state.route.tokens.join(' ')
         || !Number.isFinite(d.lat) || !Number.isFinite(d.lon)) { localStorage.removeItem(DIRECT_KEY); return; }
     state.direct = { tok: d.tok, name: d.name, lat: d.lat, lon: d.lon, seit: Date.now(), fuer: d.fuer };
+    directRouteFrisch();
     directZeichnen();
   } catch (e) { /* kaputter Eintrag: lieber kein Direct-To als ein falsches */ }
+}
+
+/* Wie weit muss das Flugzeug fliegen, bis die Direktstrecke neu gebaut wird? Jeder
+   Neubau kostet ein komplettes Wetterprofil ueber alle Proben. Bei 500 m ist der Fehler
+   am Anfang der Strecke kleiner als eine halbe Probe (SAMPLE_KM ist 0,5 km). */
+const DIRECT_NEU_KM = 0.5;
+
+function directStepCache() {
+  if (!state.directStepCache) state.directStepCache = new Map();
+  return state.directStepCache;
+}
+
+function directRouteBauen() {
+  const d = state.direct, p = state.pos;
+  if (!d || !p) return null;
+  const km = haversineKm(p.lat, p.lon, d.lat, d.lon);
+  if (!(km > 0.05)) return null;   // praktisch am Ziel: kein sinnvoller Querschnitt mehr
+  const a = { lat: p.lat, lon: p.lon }, b = { lat: d.lat, lon: d.lon };
+  const n = Math.max(1, Math.ceil(km / SAMPLE_KM));
+  const samples = [];
+  for (let i = 0; i < n; i++) {
+    const q = slerp(a, b, i / n);
+    samples.push({ lat: q.lat, lon: q.lon, s: (i / n) * km });
+  }
+  samples.push({ lat: b.lat, lon: b.lon, s: km });
+  // track je Probe, wie buildRoute es tut - der Querschnitt liest ihn fuer den Wind
+  const letzt = samples.length - 1;
+  for (let j = 0; j < samples.length; j++) {
+    const von = j < letzt ? samples[j] : samples[j - 1] || samples[j];
+    const zu = j < letzt ? samples[j + 1] : samples[j];
+    samples[j].track = bearingDeg(von.lat, von.lon, zu.lat, zu.lon);
+  }
+  return {
+    codes: ['Position', d.name], tokens: ['POS', d.tok], samples, length: km,
+    waypoints: [{ s: 0, code: 'Position', lat: a.lat, lon: a.lon },
+                { s: km, code: d.name, lat: b.lat, lon: b.lon }],
+    direkt: true,
+  };
+}
+
+/* Neu bauen, wenn noetig. Gibt true zurueck, wenn sich etwas geaendert hat - dann muss
+   der Querschnitt neu gezeichnet werden. */
+function directRouteFrisch() {
+  const d = state.direct, p = state.pos;
+  if (!d || !p) { if (d) { d.route = null; d.routeVon = null; } return false; }
+  if (d.route && d.routeVon
+      && haversineKm(d.routeVon.lat, d.routeVon.lon, p.lat, p.lon) < DIRECT_NEU_KM) return false;
+  d.route = directRouteBauen();
+  d.routeVon = { lat: p.lat, lon: p.lon };
+  directStepCache().clear();   // das alte Profil gehoert zur alten Geraden
+  return true;
+}
+
+/* Die Strecke, die der Querschnitt zeigt. Im Flug mit Direct-To die Direktstrecke,
+   sonst die geplante Route. Gilt NUR fuer die Zeichnung: Wetterpaket, Sperre,
+   Treibstoff und Ausweichplaetze haengen weiter an state.route. */
+function zeigRoute() {
+  return (state.direct && state.direct.route) ? state.direct.route : state.route;
 }
 
 function directSetzen(tok) {
@@ -6400,7 +6483,9 @@ function directSetzen(tok) {
                    fuer: state.route ? state.route.tokens.join(' ') : '' };
   hidePick();
   directSpeichern();
+  directRouteFrisch();
   directZeichnen();
+  sectionSoon();   // der Querschnitt zeigt ab jetzt die Direktstrecke
   setStatus(`Direct To ${state.direct.name}. Die geplante Route bleibt stehen; „✕“ im Kasten beendet es.`);
 }
 
@@ -6409,8 +6494,10 @@ function directAus(still) {
   const name = state.direct.name;
   state.direct = null;
   state.directMsaCache = null;
+  state.directStepCache = null;
   directSpeichern();
   directZeichnen();
+  sectionSoon();   // wieder die geplante Route zeigen
   if (!still) setStatus(`Direct To ${name} beendet. Es gilt wieder die geplante Route.`);
 }
 
@@ -6518,8 +6605,12 @@ function zoomAt(f, frac) {
 function updateZoomInfo() {
   const info = document.getElementById('zInfo');
   if (!info || !state.route) return;
-  const v = viewNow();
-  info.textContent = `Ausschnitt ${fmtNum(v.a * NM_PER_KM)}–${fmtNum(v.b * NM_PER_KM)} NM von ${fmtNum(state.route.length * NM_PER_KM)} NM`;
+  // Die Laenge der GEZEIGTEN Strecke, nicht die der geplanten Route: sonst stuende
+  // unter einem Bild der Direktstrecke die Zahl der Route.
+  const R = zeigRoute(), direkt = R !== state.route;
+  const v = direkt ? { a: 0, b: R.length } : viewNow();
+  info.textContent = `Ausschnitt ${fmtNum(v.a * NM_PER_KM)}–${fmtNum(v.b * NM_PER_KM)} NM von ${fmtNum(R.length * NM_PER_KM)} NM`
+    + (direkt ? ` · Direktstrecke zu ${state.direct.name}` : '');
 }
 // Gelbe Linie (Position auf der Strecke): im Flugmodus mit Synthetic Vision zeigt sie die Live-Position aus dem GPS und
 // lässt sich nicht ziehen, sonst schon. Finger brauchen mehr Spielraum als die Maus.
@@ -10109,9 +10200,12 @@ function schedule3d() {
 
 // Städte und Flugplätze bis 7 km links/rechts der Strecke, mit Abstand entlang der Strecke (km); je Strecke einmal berechnet
 const XLAB_NEAR_KM = 7;
-function routeNamesS() {
-  if (state.rnRoute === state.route) return state.rnList;
-  const samples = state.route.samples;
+function routeNamesS(rt) {
+  const route = rt || state.route;
+  // Der Speicher haengt am Streckenobjekt. Die Direktstrecke ist bei jedem Neubau ein
+  // neues Objekt, damit faellt ihr Eintrag von selbst weg.
+  if (state.rnRoute === route) return state.rnList;
+  const samples = route.samples;
   const step = Math.max(1, Math.floor(samples.length / 400));
   const pts = samples.filter((_, i) => i % step === 0);
   // Bounding-Box der Strecke, großzügig erweitert, zum schnellen Vorfiltern (sonst 12000+ Orte je Mal)
@@ -10142,7 +10236,7 @@ function routeNamesS() {
     if (r.d <= XLAB_NEAR_KM) list.push({ name: /^[A-Z]{4}$/.test(a.code) ? a.code : (a.name || a.code), s: r.s, kind: 'ap', pop: Infinity });
   }
   list.sort((x, y) => x.s - y.s);
-  state.rnRoute = state.route;
+  state.rnRoute = route;
   state.rnList = list;
   return list;
 }
@@ -10228,7 +10322,15 @@ function drawSection(opts = {}) {
     el.info.textContent = `Route    ${state.route.codes.join(' → ')}  ·  ${fmtNum(km)} km (${fmtNum(km * NM_PER_KM)} NM)\nFlugzeit ${hm((km * NM_PER_KM) / tas)} bei ${fmtInt(tas)} kt TAS, ohne Wind`;
     return;
   }
-  state.secFor = state.route;
+  /* Ab hier zeichnet alles die GEZEIGTE Strecke: im Flug mit Direct-To die Direktstrecke,
+     sonst die geplante Route. state.route bleibt unberuehrt - daran haengen Wetterpaket,
+     Sperre, Treibstoff und Ausweichplaetze. */
+  const R = zeigRoute();
+  const direkt = R !== state.route;
+  /* secFor sagt der Abschnittstabelle, ob der Querschnitt FUER DIE ROUTE gerechnet wurde.
+     Bei Direct-To wurde er das nicht. Lieber faellt die Tabelle sichtbar auf Zeiten ohne
+     Wind zurueck, als dass sie Windwerte von vorhin als aktuell ausgibt. */
+  state.secFor = direkt ? null : state.route;
   const canvas = el.chart;
   const mobileDpr = (window.innerWidth < 768 || navigator.maxTouchPoints > 1);
   const dpr = Math.min(window.devicePixelRatio || 1, mobileDpr ? 1.5 : 2);
@@ -10250,7 +10352,7 @@ function drawSection(opts = {}) {
   const W = cssW - padL - padR, H = cssH - padT - padB;
   const layer = state.layer;
   const mode = el.mode.value;
-  const sd = stepData(state.stepIdx);
+  const sd = stepData(state.stepIdx, R);
   const csEl = document.getElementById('cloudSrc');
   if (csEl) {
     csEl.textContent = (sd.cloudSrc && sd.cloudSrc.live)
@@ -10258,10 +10360,12 @@ function drawSection(opts = {}) {
       : '';
   }
   const N = sd.N;
-  const samples = state.route.samples;
+  const samples = R.samples;
   // Sichtfenster auf der Strecke (km); ohne Zoom ist es die ganze Strecke
-  const total = state.route.length;
-  const view = state.view && state.view.b > state.view.a ? state.view : { a: 0, b: total };
+  const total = R.length;
+  /* Bei Direct-To immer die ganze Gerade. state.view ist ein Ausschnitt der geplanten
+     Route und waere auf der Direktstrecke schlicht eine andere Stelle. */
+  const view = !direkt && state.view && state.view.b > state.view.a ? state.view : { a: 0, b: total };
   const vA = view.a, len = view.b - view.a;
   const xOf = (s) => padL + ((s - vA) / len) * W;
   state.layout = { padL, W, padT, H, vA, len, top: topRealM() };
@@ -10272,8 +10376,10 @@ function drawSection(opts = {}) {
   const planFt = Number(el.alt.value);
   const planM = Number.isFinite(planFt) && planFt >= 0 ? planFt / FT_PER_M : NaN;
   const tas = Math.max(30, Number(el.tas.value) || 120);
-  const eta = computeEta(sd, planM, tas);
-  state.eta = eta;
+  const eta = computeEta(sd, planM, tas, samples);
+  // Nur die Zeiten der geplanten Route gehoeren in state.eta: die Abschnittstabelle
+  // indiziert damit die Proben der Route, nicht die der Geraden.
+  if (!direkt) state.eta = eta;
   renderLegs();
 
   ctx.fillStyle = isLightTheme() ? '#eef3fb' : '#070d1c';
@@ -10291,14 +10397,14 @@ function drawSection(opts = {}) {
 
   // Datenfeld
   if (ov) {
-    const tex = overTexture(sd);
+    const tex = overTexture(sd, total);
     ctx.drawImage(tex, (vA / total) * tex.width, 0, (len / total) * tex.width, tex.height, padL, padT, W, H);
   } else {
     ctx.save();
     ctx.beginPath(); ctx.rect(padL, padT, W, H); ctx.clip();
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(skyTexture(sd, skyGeo), padL, padT, W, H);
-    skyTexts = skyRain(ctx, sd, skyGeo, xOf, yOf) || [];   // Niederschlag vor dem Gelände zeichnen, Texte zum Schluss
+    skyTexts = skyRain(ctx, sd, skyGeo, xOf, yOf, samples) || [];   // Niederschlag vor dem Gelände zeichnen, Texte zum Schluss
     ctx.restore();
   }
 
@@ -10375,7 +10481,7 @@ function drawSection(opts = {}) {
   // Lufträume (nur mit openAIP-Schlüssel und eingeschaltet)
   state.asOnPlan = [];
   state.asBands = [];
-  if (state.asOn !== false && state.airspacesAll) drawAirspaces(ctx, sd, xOf, yOf, samples, planM);
+  if (state.asOn !== false && state.airspacesAll) drawAirspaces(ctx, sd, xOf, yOf, samples, planM, R);
 
   // Gipfelhoehen
   const peaks = [];
@@ -10473,7 +10579,7 @@ function drawSection(opts = {}) {
     ctx.restore();
   }
 
-  if (ov) drawIsotherms(ctx, sd, xOf, yOf, vA, view.b);
+  if (ov) drawIsotherms(ctx, sd, xOf, yOf, vA, view.b, samples);
 
   // Nullgradgrenze (0 °C / Frostgrenze, m MSL): rot, wichtig für Vereisung.
   // Primär aus dem Modellfeld HZEROCL (sd.zero), sonst aus dem Temperaturprofil berechnet.
@@ -10629,16 +10735,41 @@ function drawSection(opts = {}) {
   ctx.setLineDash([3, 4]);
   ctx.strokeStyle = ov ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.35)';
   ctx.lineWidth = 1;
-  for (const wp of state.route.waypoints) {
+  for (const wp of R.waypoints) {
     if (wp.s < vA - 1e-6 || wp.s > view.b + 1e-6) continue;
     const x = xOf(wp.s);
     ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + H); ctx.stroke();
   }
   ctx.restore();
-  for (const wp of state.route.waypoints) {
+  for (const wp of R.waypoints) {
     if (wp.s < vA - 1e-6 || wp.s > view.b + 1e-6) continue;
-    const j = idxAt(wp.s);
+    const j = idxAt(wp.s, R);
     tag(ctx, wp.code, `${fmtNum(wp.s * NM_PER_KM)} NM / ${hm(eta.t[j])}`, xOf(wp.s), padT - 6, '#ffffff');
+  }
+  if (direkt) {
+    /* In derselben Farbe wie die Linie auf der Karte und der Kasten: so ist auf einen
+       Blick klar, dass hier die Gerade liegt und nicht die geplante Route.
+       Unten links in der Zeichenflaeche - oben sitzen die Wegpunktfahnen und die
+       Positionsmarke, und der lange Text wurde dort rechts abgeschnitten. */
+    ctx.save();
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    const lang = `➤ Direkt zu ${state.direct.name} – nicht die Route`;
+    const kurz = `➤ Direkt ${state.direct.name}`;
+    /* Nur die rechte Haelfte gehoert der Fahne - links unten steht der
+       Niederschlagshinweis. Passt der lange Text dort nicht, dann der kurze. */
+    const txt = ctx.measureText(lang).width + 14 <= W * 0.5 ? lang : kurz;
+    const br = Math.min(W, ctx.measureText(txt).width + 14);
+    /* Unten RECHTS: unten links steht der Niederschlagshinweis ("Regen bis ... mm/h"),
+       oben links die Positionsmarke, oben die Wegpunktfahnen. */
+    const by = padT + H - 22, bx = padL + W - br - 4;
+    ctx.fillStyle = 'rgba(6,40,61,.90)';
+    ctx.fillRect(bx, by, br, 18);
+    ctx.strokeStyle = DIRECT_FARBE; ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 0.5, by + 0.5, br - 1, 17);
+    ctx.fillStyle = DIRECT_FARBE;
+    ctx.fillText(txt, bx + 7, by + 13);
+    ctx.restore();
   }
 
   // Niederschlag (ICON-D2, Stundenmenge am gewählten Zeitpunkt): blaue Spur über dem Gelände
@@ -10664,7 +10795,7 @@ function drawSection(opts = {}) {
     const taken = Number.isFinite(planM) ? [12, 28].map((d) => ({ x: padL + W - 70, y: yOf(planM) - d, hw: 66 })) : [];   // Schild am Ende der Flugweg-Linie freihalten
     ctx.font = '700 11px system-ui, sans-serif';
     for (const r of skyTexts) { const hw = ctx.measureText(r.text).width / 2 + 4; taken.push({ x: r.x, y: r.y, hw }); haloText(ctx, r.text, r.x, r.y, r.col, '700 11px system-ui, sans-serif'); }
-    skyLabels(ctx, sd, skyGeo, xOf, yOf, taken);
+    skyLabels(ctx, sd, skyGeo, xOf, yOf, taken, samples);
   }
 
   // Eigene Position
@@ -10768,7 +10899,7 @@ function drawSection(opts = {}) {
   const yLab = padT + H + 62;
   // Städte zuerst (Vorrang), danach Flugplätze; was sich überlappt, entfällt
   const placed = [];
-  const names = routeNamesS().filter((n) => n.s >= vA - 1e-6 && n.s <= view.b + 1e-6);
+  const names = routeNamesS(R).filter((n) => n.s >= vA - 1e-6 && n.s <= view.b + 1e-6);
   for (const kind of ['city', 'ap']) {
     // Größere Orte zuerst platzieren: sie haben bei Überlappung Vorrang
     const grp = names.filter((n) => n.kind === kind).sort((a, b) => (b.pop || 0) - (a.pop || 0));
@@ -10867,11 +10998,11 @@ function drawSection(opts = {}) {
   }
   // Position auf der Strecke: gelbe Vertikale (3D-Ansicht oder GPS)
   state.flyX = null;
-  state.flyS = clamp(state.flyS == null ? view3d.s || 0 : state.flyS, 0, state.route.length);
+  state.flyS = clamp(state.flyS == null ? view3d.s || 0 : state.flyS, 0, R.length);
   const flyX = xOf(state.flyS);
   if (flyX >= padL - 1 && flyX <= padL + W + 1) { state.flyX = flyX; if (posLinieZeigen()) drawPosLine(ctx, flyX, padT, padT + H); }
   if (state.planY != null && state.planY > padT - 2) drawPlanGrip(ctx, state.planY, padL, cssH);
-  updateInfo(sd, eta);
+  updateInfo(sd, eta, R);
   if (!el.legend.hidden) renderLegend(sd);
   if (!opts.fromFly) schedule3d();
 }
@@ -10944,9 +11075,9 @@ function renderLegend(sd) {
 }
 
 /* ---------- Info-Karte ---------- */
-function updateInfo(sd, eta) {
+function updateInfo(sd, eta, rRoh) {
   const m = state.manifest;
-  const route = state.route;
+  const route = rRoh || state.route;
   const validMs = Date.parse(m.run_iso) + sd.step * 3600e3;
   const valid = new Date(validMs);
   const utc = valid.toLocaleString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -12632,6 +12763,9 @@ function projectToRouteS(lat, lon) {
 // Flugmodus: aktiver Abschnitt = von der aktuellen Position bis zum nächsten Wegpunkt
 function setActiveLeg() {
   if (!state.route || !state.pos) return;
+  /* Mit Direct-To zeigt der Querschnitt die Gerade, und zwar ganz. Ein Ausschnitt der
+     geplanten Route waere dort eine voellig andere Stelle. */
+  if (state.direct) { drawSection(); return; }
   const pr = projectToRouteS(state.pos.lat, state.pos.lon);
   const total = state.route.length;
   let nextS = total;
@@ -12684,7 +12818,9 @@ function onFix(pos) {
   // Ein neuer GPS-Fix übernimmt die Position wieder
   if (view3d.posOverride) view3d.posOverride = false;
   drawGpsOnMap();
-  if (state.direct) directZeichnen();   // Kurs, Entfernung und Restzeit haengen am Fix
+  /* Die Gerade laeuft mit dem Flugzeug mit. directRouteFrisch baut sie nur alle 500 m
+     neu - jeder Neubau kostet ein ganzes Wetterprofil. */
+  if (state.direct) { directRouteFrisch(); directZeichnen(); }   // Kurs, Entfernung und Restzeit haengen am Fix
   // Karte/Straßen fürs Gelände dem Flugzeug nachführen (30 km Umkreis); applyTerrainTexture prüft
   // selbst den Schlüssel und tut nichts, solange die Position den schon geladenen Ausschnitt nicht verlässt.
   if (view3d.terrainTexOn && view3d.terrainMesh) applyTerrainTexture();
