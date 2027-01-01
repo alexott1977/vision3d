@@ -7573,9 +7573,61 @@ const TILE_URL = (z, x, y) => `https://${'abc'[(x + y) % 3]}.tile.opentopomap.or
    Lizenz: CC BY-NC-SA 4.0 fuer die Jahrgaenge 2018-2025. Nicht kommerziell, und die Nennung
    ist Pflicht "in proximity to the usage" - darum steht sie in der 3D-Sicht selbst, nicht nur
    im Impressum. Der Jahrgang gehoert in den Nennungstext, darum beide aus einer Zahl. */
-const SAT_JAHR = 2025;
+/* Der Jahrgang wird nicht festgeschrieben, sondern gesucht: EOX veroeffentlicht jedes Jahr
+   einen neuen Mosaik, meist im Fruehjahr. SAT_JAHR_MIN ist der aelteste, den wir sicher
+   kennen - er ist der Rueckfall ohne Netz und die Untergrenze der Suche. Der gefundene
+   Jahrgang wird gemerkt und erst nach SAT_JAHR_PRUEF_TAGE wieder nachgesehen, damit nicht
+   bei jedem Start Probekacheln geholt werden.
+   Der Jahrgang gehoert zwingend in den Nennungstext - beide haengen deshalb an dieser
+   einen Zahl, und wenn sie sich aendert, wird der Text neu gesetzt. */
+const SAT_JAHR_MIN = 2025;
+const SAT_JAHR_PRUEF_TAGE = 30;
+const SAT_JAHR_SPRUNG = 3;   // hoechstens so viele Jahre ueber dem bekannten suchen
+let SAT_JAHR = Math.max(SAT_JAHR_MIN, Number(localStorage.getItem('querschnitt.satJahr')) || 0);
 const TILE_URL_SAT = (z, x, y) => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${SAT_JAHR}_3857/default/g/${z}/${y}/${x}.jpg`;
-const SAT_NENNUNG = `EOxCloudless ${SAT_JAHR} \u00b7 EOX IT Services GmbH \u00b7 enth\u00e4lt ver\u00e4nderte Copernicus-Sentinel-Daten ${SAT_JAHR} \u00b7 CC BY-NC-SA 4.0`;
+
+/* Sucht den neuesten Jahrgang: eine einzige kleine Probekachel ueber Mitteleuropa je
+   Kandidat, vom laufenden Jahr abwaerts. Ein fehlender Jahrgang antwortet mit 404, das
+   kommt schnell zurueck. Laeuft hoechstens alle 30 Tage und nur, wenn das Luftbild
+   wirklich gebraucht wird - wer den Haken nie setzt, fragt EOX auch nie. */
+async function satJahrSuchen() {
+  if (!navigator.onLine) return SAT_JAHR;
+  const letzt = Number(localStorage.getItem('querschnitt.satJahrGeprueft')) || 0;
+  if (Date.now() - letzt < SAT_JAHR_PRUEF_TAGE * 864e5) return SAT_JAHR;
+  /* Mit fetch, nicht mit einem Image: zu einem Jahrgang, den es nicht gibt, antwortet der
+     Dienst zwar mit 404, schickt aber ein decodierbares Bild mit. Ein Image meldet dann
+     onload, und die Suche haette den falschen Jahrgang genommen - gemessen fuer 2026 und
+     2027. Nur der Statuscode sagt die Wahrheit. */
+  const probe = async (j) => {
+    const steuer = new AbortController();
+    const t = setTimeout(() => steuer.abort(), 8000);
+    try {
+      const r = await fetch(`https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${j}_3857/default/g/6/22/33.jpg`,
+        { cache: 'no-store', signal: steuer.signal });
+      return r.ok;
+    } catch (e) { return false; } finally { clearTimeout(t); }
+  };
+  const oben = new Date().getUTCFullYear(), unten = Math.max(SAT_JAHR_MIN, oben - SAT_JAHR_SPRUNG);
+  for (let j = oben; j >= unten; j--) {
+    if (!(await probe(j))) continue;
+    localStorage.setItem('querschnitt.satJahrGeprueft', String(Date.now()));
+    if (j !== SAT_JAHR) {
+      SAT_JAHR = j;
+      localStorage.setItem('querschnitt.satJahr', String(j));
+      // Das alte Bild zeigt den alten Jahrgang - es muss weg, sonst stimmt die Nennung nicht.
+      const v = view3d;
+      if (v.satTex) { try { v.satTex.dispose(); } catch (e) {} v.satTex = null; }
+      if (v.texKeys) delete v.texKeys.sat;
+      const a = document.getElementById('satAttr');
+      if (a) a.remove();
+    }
+    return SAT_JAHR;
+  }
+  /* Nichts gefunden - vielleicht kein Netz oder der Dienst hakt. Dann bleibt der zuletzt
+     bekannte Jahrgang stehen, und es wird beim naechsten Mal wieder gesucht (kein Merken
+     des Fehlschlags). */
+  return SAT_JAHR;
+}
 const TILE_MB_SAT = 0.014;   // gemessen: 11-14 KB je Kachel, gegen 45 KB bei OpenTopoMap
 function texQuelle() { return view3d.satOn ? 'sat' : 'topo'; }
 // Die Luftfahrtkacheln von openAIP sind DURCHSICHTIG - sie zeigen Lufträume, Plätze und
@@ -7627,6 +7679,7 @@ async function vorladeGelaendekarte() {
 }
 async function applyTerrainTexture(net = false, quelle = null) {
   quelle = quelle || texQuelle();   // 'topo' | 'sat' | 'oa'
+  if (quelle === 'sat') await satJahrSuchen();   // hoechstens alle 30 Tage wirklich unterwegs
   pruefeTileGrenze();
   const oaKey = quelle === 'oa' ? localStorage.getItem('querschnitt.oaKey') : null;
   if (quelle === 'oa' && !oaKey) { showTerrainTex('aus'); return; }   // ohne Schluessel nur Hoehenfarben
@@ -7743,6 +7796,14 @@ function showTerrainTex(wie) {
 
 /* Die Lizenz von EOX verlangt die Nennung sichtbar und NAHE der Nutzung, nicht nur im
    Impressum. Darum eine Zeile im Bild der 3D-Sicht, solange das Luftbild liegt. */
+/* Der von EOX vorgeschriebene Nennungstext, mit den bei Online-Nutzung geforderten
+   Verweisen. Der Jahrgang steht darin und muss mit dem gezeigten Bild uebereinstimmen. */
+function satNennungHtml() {
+  return '<a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless ' + SAT_JAHR
+    + '</a> \u00b7 EOX IT Services GmbH \u00b7 enth\u00e4lt ver\u00e4nderte Copernicus-Sentinel-Daten ' + SAT_JAHR
+    + ' \u00b7 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>';
+}
+
 function satNennungZeigen(an) {
   const host = document.getElementById('view3d');
   if (!host) return;
@@ -7754,11 +7815,12 @@ function satNennungZeigen(an) {
     if (!an) return;
     el3 = document.createElement('div');
     el3.id = 'satAttr';
-    /* Die Lizenz verlangt bei Online-Veroeffentlichung die Verweise mit im Text. */
-    el3.innerHTML = '<a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless ' + SAT_JAHR
-      + '</a> \u00b7 EOX IT Services GmbH \u00b7 enth\u00e4lt ver\u00e4nderte Copernicus-Sentinel-Daten ' + SAT_JAHR
-      + ' \u00b7 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>';
+    el3.dataset.jahr = String(SAT_JAHR);
+    el3.innerHTML = satNennungHtml();
     host.appendChild(el3);
+  } else if (el3.dataset.jahr !== String(SAT_JAHR)) {
+    el3.dataset.jahr = String(SAT_JAHR);
+    el3.innerHTML = satNennungHtml();
   }
   el3.hidden = !an;
 }
