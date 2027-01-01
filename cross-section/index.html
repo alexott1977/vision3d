@@ -5017,6 +5017,18 @@ function prPlaetzeDerRoute() {
 function drawPrKonstruiert() {
   if (!state.map || !state.prLayer) return;
   if (state.map.getZoom() < PR_ZOOM) return;
+  /* Die Bahndaten kommen sonst nur ueber den Sinkflug-Haken. Ohne sie gibt es
+     nichts zu konstruieren, also werden sie hier angefordert und danach einmal
+     neu gezeichnet. Das Merkzeichen wird vor dem ersten await gesetzt, sonst
+     dreht sich das bei einem dauerhaft fehlschlagenden Abruf im Kreis:
+     zeichnen -> holen scheitert -> zeichnen -> holen ... */
+  if (!state.bahnAlle) {
+    if (!state.prBahnVersucht && prPlaetzeDerRoute().length) {
+      state.prBahnVersucht = true;
+      holeBahnen().then(() => { if (state.bahnAlle) drawPlatzrunden(); });
+    }
+    return;
+  }
   const sicht = state.map.getBounds().pad(0.3);
   for (const code of prPlaetzeDerRoute()) {
     const bahnen = bahnenVonPlatz(code);
