@@ -148,20 +148,30 @@
     /* Abspielleiste im Vollbild: die Karten mit „Strecke abfliegen" und
        „Wetter im Zeitverlauf" liegen unter der Ansicht und sind im Vollbild weg. */
     #fsPlay { display: none; }
+    /* Flach halten. Vorher war die Leiste auf calc(100vw - 92px) begrenzt, also 283 px auf
+       einem 375er Schirm - zu schmal fuer vier Knoepfe, zwei Schieber und zwei Uhrzeiten.
+       Sie brach auf drei bis vier Zeilen um und nahm 112 px bei Karte und Querschnitt und
+       154 px in der 3D-Sicht, also fast ein Fuenftel des Bildes. Jetzt nutzt sie die volle
+       Breite und die Teile sind kleiner. */
     body.fs-active #fsPlay { display: flex; position: fixed; left: 50%; transform: translateX(-50%);
-      bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 9100; gap: 8px; align-items: center;
-      padding: 7px 10px; border-radius: 11px; background: rgba(10,16,32,.88); border: 1px solid #5a74b4;
-      color: #fff; font-size: 13px; box-shadow: 0 3px 14px rgba(0,0,0,.45); max-width: calc(100vw - 92px);
-      flex-wrap: wrap; justify-content: center; }
-    #fsPlay button { border: 1px solid #5a74b4; background: #1b2847; color: #fff; border-radius: 8px;
-      padding: 4px 9px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+      bottom: calc(6px + env(safe-area-inset-bottom)); z-index: 9100; gap: 5px; align-items: center;
+      padding: 4px 7px; border-radius: 9px; background: rgba(10,16,32,.88); border: 1px solid #5a74b4;
+      color: #fff; font-size: 12px; box-shadow: 0 3px 14px rgba(0,0,0,.45);
+      /* width: max-content ist noetig. Ohne Breitenangabe schrumpft ein festes Element mit
+         left: 50% nur bis zum rechten Rand, also auf 50vw - gemessen 188 px auf einem 375er
+         Schirm. max-width allein half deshalb nichts: die Leiste brach weiter um. */
+      width: max-content; max-width: calc(100vw - 12px);
+      flex-wrap: wrap; justify-content: center; row-gap: 3px; }
+    #fsPlay button { border: 1px solid #5a74b4; background: #1b2847; color: #fff; border-radius: 7px;
+      padding: 3px 7px; font-size: 12px; cursor: pointer; white-space: nowrap; }
     #fsPlay button.an { background: #2f6b46; border-color: #3fa06a; }
     #fsPlay button:disabled { opacity: .4; cursor: default; }
-    #fsPlay #fsWxBack, #fsPlay #fsWxFwd { padding: 4px 7px; font-size: 12px; }
-    /* Griff deutlich größer als am Querschnitt: im Vollbild wird mit dem Daumen gezogen,
-       oft im Flug und nicht ruhig. */
-    #fsPlay #fsTime, #fsPlay #fsPos { flex: 1 1 110px; min-width: 80px; max-width: 220px;
-      height: 30px; cursor: pointer; }
+    #fsPlay #fsWxBack, #fsPlay #fsWxFwd { padding: 3px 5px; font-size: 11px; }
+    /* Der Griff bleibt bewusst gross: im Vollbild wird mit dem Daumen gezogen, oft im Flug
+       und nicht ruhig. Deshalb nur von 30 auf 24 px herunter und nicht weiter - flacher
+       waere die Leiste zwar, aber das Ziehen im Flug waere das teurere Opfer. */
+    #fsPlay #fsTime, #fsPlay #fsPos { flex: 1 1 96px; min-width: 72px; max-width: 220px;
+      height: 24px; cursor: pointer; }
     #fsPlay #fsTime { accent-color: #d06cff; }   /* Wetter, wie der Zeitstrahl am Querschnitt */
     #fsPlay #fsPos  { accent-color: #7aa8ff; }   /* Strecke, wie die Streckenbedienung */
     #fsPlay #fsTime:disabled, #fsPlay #fsPos:disabled { opacity: .4; cursor: default; }
@@ -10027,7 +10037,9 @@ function drawSection(opts = {}) {
   const cssW = canvas.clientWidth || 800;
   const fsChart = canvas.parentElement && canvas.parentElement.classList.contains('fsview');
   const cssH = fsChart
-    ? Math.max(300, (window.innerHeight || 600) - 6)
+    /* Volle Hoehe. Vorher standen hier 6 px Abzug - ein sichtbarer Streifen am unteren
+       Rand, obwohl .fsview die Umrandung ohnehin schon entfernt. */
+    ? Math.max(300, window.innerHeight || 600)
     : Math.round(clamp(cssW * 0.8, 400, Math.max(420, window.innerHeight * 0.74)));   // passt mit der Zeitleiste auf den Bildschirm
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
