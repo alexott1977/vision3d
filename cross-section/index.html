@@ -3297,6 +3297,78 @@ function msaAlle(wp) {
   return out;
 }
 
+/* ---------- Ankunft gegen das letzte Licht ----------
+   Die Tageslicht-Tafel nennt Sonnenuntergang und Daemmerung laengst. Was fehlte, war
+   der Vergleich mit der eigenen Ankunftszeit - und eine Grafik uebersieht man, eine
+   Warnung nicht.
+
+   Zwei Grenzen, und sie sind NICHT dieselbe:
+     - SERA.2001 nennt Nacht das Ende der buergerlichen Daemmerung (Sonne 6 Grad unter
+       dem Horizont).
+     - Deutschland weicht davon ab: Nacht ist dort SU+30 Minuten.
+   In unseren Breiten liegen beide nah beieinander, aber nicht gleich, und welche gilt,
+   haengt vom Land des Zielplatzes ab. Die App rechnet deshalb gegen die FRUEHERE der
+   beiden und schreibt beide Zeiten hin. Das ist die sichere Seite, und der Pilot sieht,
+   welche Zahl er fuer sein Land nehmen muss.
+
+   Abflugzeit ist die Gueltigkeitszeit des gewaehlten Wetterschritts - das ist die Zeit,
+   fuer die die ganze Seite rechnet. Ohne Wetterpaket wird "jetzt" genommen und das
+   auch gesagt. */
+const LICHT_KNAPP_MIN = 30;
+
+/* sunEvents() rechnet Deklination und Sonnenmittag einmal je Kalendertag, sonnenHoehe()
+   dagegen den Augenblickswert. Gemessen am 01.01.2027 fuer Muenchen, Schaenis und
+   Hamburg und am 21.06. fuer Muenchen: an der von sunEvents genannten Untergangszeit
+   steht die Sonne nach sonnenHoehe bei -1,01 bis -1,07 Grad statt bei -0,833, und am
+   Ende der Daemmerung bei -6,19 bis -6,23 statt -6. Die Abweichung geht immer in
+   dieselbe Richtung - die Zeit liegt 1 bis 2 Minuten ZU SPAET.
+
+   Fuer die Faerbung des Querschnitts ist das belanglos. Fuer "wie viele Minuten habe
+   ich noch" ist es die unsichere Seite, und deshalb wird hier nachgeschaerft: eine
+   Intervallhalbierung auf sonnenHoehe, 40 Schritte in einem Fenster von +/- 25 Minuten.
+   Findet sie keinen Vorzeichenwechsel, bleibt der Wert von sunEvents stehen. */
+function lichtZeitGenau(ms, lat, lon, zielGrad) {
+  if (!Number.isFinite(ms)) return ms;
+  let lo = ms - 25 * 60000, hi = ms + 25 * 60000;
+  const f = (t) => sonnenHoehe(new Date(t), lat, lon) - zielGrad;
+  const flo = f(lo), fhi = f(hi);
+  if (!(flo > 0 && fhi < 0)) return ms;     // kein absteigender Durchgang im Fenster
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (f(mid) > 0) lo = mid; else hi = mid;
+  }
+  return Math.round((lo + hi) / 2);
+}
+
+function letztesLicht(sd, eta, sumMin) {
+  const sm = state.route && state.route.samples;
+  if (!sm || !sm.length) return null;
+  const B = sm[sm.length - 1];
+  let abMs = null, ausPaket = false;
+  if (sd && state.manifest && Number.isFinite(sd.step)) {
+    const t = Date.parse(state.manifest.run_iso) + sd.step * 3600e3;
+    if (Number.isFinite(t)) { abMs = t; ausPaket = true; }
+  }
+  if (abMs === null) abMs = Date.now();
+  const flugMin = eta && Number.isFinite(eta.total) ? eta.total * 60 : sumMin;
+  if (!Number.isFinite(flugMin)) return null;
+  const anMs = abMs + flugMin * 60000;
+  const e = sunEvents(new Date(anMs), B.lat, B.lon);
+  if (e.sun === 'up') return { abMs, anMs, flugMin, ausPaket, immerTag: true };
+  if (e.sun === 'down') return { abMs, anMs, flugMin, ausPaket, immerNacht: true };
+  const su = lichtZeitGenau(+e.sun.set, B.lat, B.lon, -0.833);
+  const deMs = su + 30 * 60000;                                   // deutsche Regel
+  const civRoh = (e.civil === 'up' || e.civil === 'down') ? null : +e.civil.set;
+  const civ = civRoh === null ? null : lichtZeitGenau(civRoh, B.lat, B.lon, -6);
+  const grenzeMs = civ === null ? deMs : Math.min(deMs, civ);
+  return {
+    abMs, anMs, flugMin, ausPaket,
+    suMs: su, deMs, civMs: civ, grenzeMs,
+    restMin: (grenzeMs - anMs) / 60000,
+    welche: civ !== null && civ < deMs ? 'Daemmerung' : 'SU+30',
+  };
+}
+
 function renderLegs() {
   const box = document.getElementById('legs');
   if (!box) return;
@@ -3367,6 +3439,42 @@ function renderLegs() {
          da. Die Ueberschrift nennt dann beide Rollen. */
       if (sc && sc === zc) return betriebBlock(sc, 'Betrieb am Platz');
       return betriebBlock(sc, 'Betrieb am Abflugplatz') + betriebBlock(zc, 'Betrieb am Ziel');
+    })()
+    + (() => {
+      // Ankunft gegen das letzte Licht. Wie der Betriebsblock nicht an "full" gebunden:
+      // ohne Wetter rechnet die Seite mit TAS und "jetzt", und die Frage bleibt dieselbe.
+      const L = letztesLicht(stepData(state.stepIdx), eta, sumMin);
+      if (!L) return '';
+      const uhr = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+      const utc = (ms) => new Date(ms).toISOString().slice(11, 16);
+      const basis = `<div class="legnote">Abflug ${uhr(L.abMs)} (${utc(L.abMs)} UTC) `
+        + (L.ausPaket ? 'aus dem gew\u00e4hlten Wetterschritt' : '\u2013 <b>jetzt</b>, da kein Wetterpaket geladen ist')
+        + `, Flugzeit ${hm(L.flugMin / 60)}${eta ? ' mit Wind' : ` ohne Wind`}. `
+        + `Nacht ist nach SERA das Ende der b\u00fcrgerlichen D\u00e4mmerung, in Deutschland dagegen SU+30 \u2013 `
+        + `gerechnet wird gegen die fr\u00fchere der beiden. Astronomisch gerechnet und auf die Sonnenh\u00f6he `
+        + `nachgesch\u00e4rft, ohne Gew\u00e4hr und ohne Gel\u00e4ndehorizont: hinter einem Berg wird es fr\u00fcher dunkel. `
+        + `Ma\u00dfgeblich sind die amtlichen Zeiten.</div>`;
+      if (L.immerTag) return `<div class="legsug"><b>Letztes Licht am Ziel:</b> Die Sonne geht an diesem Tag nicht unter.</div>`;
+      if (L.immerNacht) return `<div class="legsug" style="border-color:#ec4647"><b>Letztes Licht am Ziel:</b> Die Sonne geht an diesem Tag nicht auf.</div>`;
+      const rest = L.restMin;
+      const zeiten = `Am Ziel: SU ${uhr(L.suMs)} \u00b7 SU+30 (deutsche Regel) ${uhr(L.deMs)}`
+        + (L.civMs !== null ? ` \u00b7 Ende b\u00fcrgerl. D\u00e4mmerung (SERA) ${uhr(L.civMs)}` : '');
+      let kopf, stil;
+      if (rest < 0) {
+        stil = 'border-color:#ec4647';
+        kopf = `<b style="color:#ec4647">Ankunft ${uhr(L.anMs)} \u2013 ${fmtInt(-rest)} min zu sp\u00e4t</b> `
+          + `f\u00fcr die fr\u00fchere der beiden Grenzen `
+          + `(${L.welche === 'SU+30' ? 'SU+30' : 'Ende der D\u00e4mmerung'} ${uhr(L.grenzeMs)}). `
+          + `Welche am Zielplatz gilt, h\u00e4ngt vom Land ab \u2013 beide Zeiten stehen darunter.`;
+      } else if (rest < LICHT_KNAPP_MIN) {
+        stil = 'border-color:#b45309';
+        kopf = `<b style="color:#b45309">Ankunft ${uhr(L.anMs)} \u2013 nur ${fmtInt(rest)} min Reserve`
+          + ` bis ${uhr(L.grenzeMs)}</b>. Eine Warteschleife, ein Umweg oder Gegenwind frisst das auf.`;
+      } else {
+        stil = '';
+        kopf = `<b>Ankunft ${uhr(L.anMs)}</b> \u2013 ${hm(rest / 60)} Reserve bis ${uhr(L.grenzeMs)}.`;
+      }
+      return `<div class="legsug"${stil ? ` style="${stil}"` : ''}>${kopf}<br><small>${zeiten}</small>${basis}</div>`;
     })()
     + (() => {
       // Wind an der Zielbahn
