@@ -456,6 +456,7 @@
     .pr-label { color: #5b21b6; background: #ede9fe; border: 1px solid #8b5cf6; border-radius: 3px;
       font-weight: 700; font-size: 10.5px; padding: 1px 4px; white-space: nowrap; }
     .pr-label::before { display: none; }
+    .pr-label.pr-konstr { color: #4b5563; background: #f3f4f6; border-color: #9ca3af; font-style: italic; }
     .rpp-label.frei { color: #444; font-weight: 600; }
     .rpp-ico { background: none; border: 0; }
     .legs .legsug { margin-top: 6px; }
@@ -796,7 +797,7 @@
     <label>Höhe <input id="alt" type="number" min="0" max="25000" step="500" value="7500" inputmode="numeric" aria-label="Plan-Höhe in Fuß"> ft</label>
     <label>TAS <input id="tas" type="number" min="30" max="250" step="5" value="120" inputmode="numeric" aria-label="Wahre Eigengeschwindigkeit in Knoten"> kt</label>
     <label>Steigen <input id="steigFpm" type="number" min="0" max="3000" step="50" value="500" inputmode="numeric" aria-label="Steigrate in Fuß pro Minute, für den Steigflugende-Punkt TOC"> ft/min</label>
-    <label title="Anlassen, Standlauf und Rollen. Das steht in keinem der Datensätze – trage ein, was dein Platz braucht.">Rollen <input id="rollL" type="number" min="0" max="60" step="0.5" value="2" inputmode="decimal" aria-label="Treibstoff für Anlassen, Standlauf und Rollen in Litern"> L</label>
+    <label title="Anlassen, Standlauf und Rollen bis zum Abheben. Gerechnet wird mit einem Viertel des Steigverbrauchs – Leerlauf mit kurzem Standlauf.">Rollen <input id="rollMin" type="number" min="0" max="60" step="1" value="8" inputmode="numeric" aria-label="Minuten für Anlassen, Standlauf und Rollen"> min</label>
     <button id="suggest" type="button" title="Sucht eine Höhe mit wenig Wolken, gutem Wind und Abstand zum Gelände">Vorschlag</button>
   </div>
   <div id="suggestOut" class="suggest" hidden></div>
@@ -3024,12 +3025,21 @@ function treibstoffPlan(sd, eta, tas) {
   const reiseStd = (reiseKm * NM_PER_KM) / gsReise;
   const reiseL = reiseStd * ac.reiseLph;
 
-  const rollL = Math.max(0, Number((document.getElementById('rollL') || {}).value) || 0);
+  /* Anlassen, Standlauf und Rollen. Kein Handbuch nennt einen Bodenverbrauch, also
+     wird mit einem Viertel des Steigverbrauchs gerechnet: Leerlauf braucht wenig,
+     der Standlauf kurz viel. Gegengerechnet an der DR 400: 47 L/h Steigverbrauch
+     ergibt 11,75 L/h am Boden, in 8 Minuten 1,57 L. Aus der Handbuchtabelle laesst
+     sich fuer Anlassen, Standlauf und Rollen rund 1,6 L herauslesen - die erste
+     Tabellenzeile kostet 69 L/h gegenueber 48 L/h im Steigflug darueber. Die
+     Annahme passt also, bleibt aber eine Annahme. */
+  const rollMin = Math.max(0, Number((document.getElementById('rollMin') || {}).value) || 0);
+  const bodenLph = (ac.steigLph || ac.reiseLph) * 0.25;
+  const rollL = (rollMin / 60) * bodenLph;
   const flugL = steigL + reiseL + sinkL;
   const reserveStd = 0.5;                                  // 30 min, VFR am Tag ueblich
   const reserveL = reserveStd * ac.reiseLph;
   const gesamtL = rollL + flugL + reserveL;
-  return { ac, stz, steigStd: stz.std, steigKm, steigL, compSteig,
+  return { ac, stz, steigStd: stz.std, steigKm, steigL, compSteig, rollMin, bodenLph,
            reiseStd, reiseKm, reiseL, compReise, gsReise,
            sinkStd, sinkKm, sinkL, rollL, reserveStd, reserveL, flugL, gesamtL,
            nutzL: ac.nutzL || 0, reichtNicht: ac.nutzL > 0 && gesamtL > ac.nutzL,
@@ -3173,7 +3183,8 @@ function renderLegs() {
       return `<details class="legsug" open><summary><b>Treibstoff: ${fmtNum(tb.gesamtL, 1)} L erforderlich</b> `
         + `<small>(${escHtml(tb.ac.name || tb.ac.id)})</small></summary>`
         + `<table><thead><tr><th>Abschnitt</th><th>L</th><th>min</th><th>NM</th><th></th></tr></thead><tbody>`
-        + z('Anlassen, Rollen', tb.rollL, 0, 0, 'deine Eingabe')
+        + z('Anlassen, Standlauf, Rollen', tb.rollL, tb.rollMin / 60, 0,
+             `${fmtInt(tb.rollMin)} min zu ${fmtNum(tb.bodenLph, 1)} L/h \u2013 ein Viertel des Steigverbrauchs, angenommen`)
         + z('Steigflug', tb.steigL, tb.steigStd, tb.steigKm, `${fmtInt(tb.ac.steigLph || tb.ac.reiseLph)} L/h, Zeit aus ${escHtml(tb.stz.quelle)}`)
         + z('Reiseflug', tb.reiseL, tb.reiseStd, tb.reiseKm, `${fmtInt(tb.ac.reiseLph)} L/h, GS ${fmtInt(tb.gsReise)} kt (Wind ${tb.compReise >= 0 ? '+' : ''}${fmtInt(tb.compReise)} kt)`)
         + (tb.sinkStd > 0 ? z('Sinkflug', tb.sinkL, tb.sinkStd, tb.sinkKm, 'mit Reiseverbrauch gerechnet, liegt auf der sicheren Seite') : '')
@@ -4944,6 +4955,106 @@ const PLATZRUNDEN = [{
     + 'Riedwirtshaus, Oberes Moos sowie Günzburg und Leipheim möglichst nicht überfliegen.',
   pts: [[48.48912,10.24685], [48.49011,10.24719], [48.49125,10.24845], [48.50487,10.27468], [48.50791,10.28912], [48.50776,10.29141], [48.50685,10.29324], [48.49673,10.30252], [48.49505,10.30229], [48.49376,10.30069], [48.48288,10.27526], [48.48250,10.27320], [48.48311,10.25269], [48.48349,10.25166], [48.48493,10.24994], [48.48805,10.24708]],
 }];
+/* ---------- Konstruierte Platzrunde ----------
+   Fuer Plaetze ohne nachgezeichnete Runde. Die Bahndaten (openAIP ueber bahnen.json)
+   enthalten Kennung, Laenge, Belag, Breite, Kurse und Schwellen - aber KEINE
+   Umlaufrichtung und keine Platzrundenhoehe. Beides wird hier angenommen:
+
+   - Links, weil Linksvolten gelten, solange nichts anderes veroeffentlicht ist.
+   - 1000 ft ueber Platz, der uebliche Wert fuer Motorflugzeuge.
+   - Gegenanflug 1,2 km neben der Bahn, Ein- und Ausflugbogen 1,0 km ueber die
+     Schwellen hinaus. Das sind gaengige Masse fuer leichte Flugzeuge, keine
+     Vorschrift.
+
+   DAS IST EINE KONSTRUKTION, KEINE AMTLICHE PLATZRUNDE. Viele Plaetze haben eine
+   andere Seite, eine eingeschnuerte oder versetzte Runde, Laermschutzbereiche oder
+   getrennte Runden fuer UL und Segelflug. Im Gebirge ist die Abweichung die Regel.
+   Was gilt, steht in der Sichtflugkarte AD des Platzes. Die Linie ist gestrichelt
+   und grau gezeichnet, damit sie sich von einer nachgezeichneten Runde unterscheidet,
+   und ein Tipp darauf schaltet die Seite um, wenn die veroeffentlichte Runde rechts
+   herum geht. */
+const PR_STD = { offKm: 1.2, extKm: 1.0, aglFt: 1000 };
+
+function prSeite(code) {
+  try { return localStorage.getItem('querschnitt.prSeite.' + code) === 'r' ? 'r' : 'l'; }
+  catch (e) { return 'l'; }
+}
+function prSeiteUm(code) {
+  const neu = prSeite(code) === 'l' ? 'r' : 'l';
+  try { localStorage.setItem('querschnitt.prSeite.' + code, neu); } catch (e) {}
+  return neu;
+}
+
+/* Rechteck aus Bahnachse und Gegenanflug. A und D liegen auf der verlaengerten
+   Mittellinie (Endanflug und Ausflug), B und C auf dem Gegenanflug. */
+function konstruierePlatzrunde(b, richt, links) {
+  if (!Number.isFinite(richt) || !Number.isFinite(b.lat) || !Number.isFinite(b.lon)) return null;
+  const halb = (b.laenge || 800) / 2000;                 // halbe Bahnlaenge in km
+  const quer = (richt + (links ? -90 : 90) + 360) % 360; // zur Platzrundenseite
+  const vorn = punktAus(b.lat, b.lon, richt, halb + PR_STD.extKm);
+  const hint = punktAus(b.lat, b.lon, (richt + 180) % 360, halb + PR_STD.extKm);
+  const A = vorn;
+  const B = punktAus(vorn.lat, vorn.lon, quer, PR_STD.offKm);
+  const C = punktAus(hint.lat, hint.lon, quer, PR_STD.offKm);
+  const D = hint;
+  return [[A.lat, A.lon], [B.lat, B.lon], [C.lat, C.lon], [D.lat, D.lon]];
+}
+
+/* Welche Plaetze bekommen eine konstruierte Runde? Nur die der Route - Abflug, Ziel
+   und eingetragene Zwischenplaetze. Alle Plaetze im Ausschnitt waeren hunderte. */
+function prPlaetzeDerRoute() {
+  const codes = (state.route && state.route.codes) || [];
+  const out = [];
+  for (const c of codes) {
+    if (!/^[A-Z]{4}$/.test(c)) continue;
+    if (out.includes(c)) continue;
+    if (PLATZRUNDEN.some((r) => r.ad === c)) continue;   // nachgezeichnete hat Vorrang
+    out.push(c);
+  }
+  return out;
+}
+
+function drawPrKonstruiert() {
+  if (!state.map || !state.prLayer) return;
+  if (state.map.getZoom() < PR_ZOOM) return;
+  const sicht = state.map.getBounds().pad(0.3);
+  for (const code of prPlaetzeDerRoute()) {
+    const bahnen = bahnenVonPlatz(code);
+    if (!bahnen.length) continue;
+    // Laengste Bahn des Platzes - die traegt die Hauptrunde
+    const b = bahnen.reduce((a, c) => ((c.laenge || 0) > (a.laenge || 0) ? c : a), bahnen[0]);
+    const links = prSeite(code) === 'l';
+    // Landerichtung: die, die die App ohnehin gewaehlt hat, sonst der erste Kurs
+    let richt = b.kurs;
+    if (code === zielCode()) {
+      const a = sinkBahnAchse();
+      if (a && Number.isFinite(a.richt)) richt = a.richt;
+    }
+    const pts = konstruierePlatzrunde(b, richt, links);
+    if (!pts || !pts.some((q) => sicht.contains(q))) continue;
+    const platzFt = Number.isFinite(b.elevM) ? Math.round(b.elevM * FT_PER_M) : null;
+    const text = `Platzrunde ${code} \u2013 KONSTRUIERT, nicht amtlich`
+      + ` \u00b7 Landerichtung ${fmtInt(richt)}\u00b0 (Bahn ${b.kennung || '?'})`
+      + ` \u00b7 ${links ? 'links' : 'rechts'} herum`
+      + (platzFt !== null ? ` \u00b7 rund ${fmtInt(platzFt + PR_STD.aglFt)} ft MSL (${PR_STD.aglFt} ft \u00fcber Platz)` : '')
+      + ` \u2014 Angenommen: Linksvolten, ${PR_STD.aglFt} ft \u00fcber Platz,`
+      + ` Gegenanflug ${PR_STD.offKm} km neben der Bahn. Die Bahndaten enthalten keine`
+      + ` Umlaufrichtung und keine Platzrundenh\u00f6he. Ma\u00dfgeblich ist die Sichtflugkarte`
+      + ` AD des Platzes \u2013 dort steht auch, ob die Runde eingeschn\u00fcrt, versetzt oder`
+      + ` rechts herum verl\u00e4uft. Antippen dreht die Seite um.`;
+    L.polygon(pts, { color: '#8b93a7', weight: 2, opacity: 0.85, fill: false,
+      dashArray: '3 6', interactive: true, bubblingMouseEvents: false })
+      .bindTooltip(escHtml(text), { sticky: true })
+      .on('click', () => { prSeiteUm(code); drawPlatzrunden(); })
+      .addTo(state.prLayer);
+    const oben = pts.reduce((a, c) => (c[0] > a[0] ? c : a), pts[0]);
+    L.marker(oben, { icon: L.divIcon({ className: 'gps-ico', iconSize: [0, 0] }), interactive: false, keyboard: false })
+      .bindTooltip(`${escHtml(code)} konstruiert \u00b7 ${links ? 'links' : 'rechts'}`,
+        { permanent: true, direction: 'top', className: 'pr-label pr-konstr', offset: [0, -2] })
+      .addTo(state.prLayer);
+  }
+}
+
 const PR_ZOOM = 10;
 function drawPlatzrunden() {
   if (!state.map) return;
@@ -4967,6 +5078,7 @@ function drawPlatzrunden() {
         { permanent: true, direction: 'top', className: 'pr-label', offset: [0, -2] })
       .addTo(state.prLayer);
   }
+  drawPrKonstruiert();
 }
 
 /* ---------- IFR-Wegpunkte auf der Karte ----------
