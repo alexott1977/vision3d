@@ -780,6 +780,7 @@
       <button id="gps" type="button">GPS an</button>
       <button id="refresh" type="button">Wetter</button>
       <button id="helpBtn" type="button" title="Hilfe: Bedienung &amp; Symbole" aria-label="Hilfe: Bedienung und Symbole">? Hilfe</button>
+      <button id="handbuchBtn" type="button" title="Handbuch zur ganzen App" aria-label="Handbuch zur ganzen App">📖 Handbuch</button>
       <button id="safetyInfo" type="button" title="Sicherheitshinweis zeigen" aria-label="Sicherheitshinweis zeigen" hidden>ⓘ</button>
     </div>
   </div>
@@ -15042,6 +15043,17 @@ function init() {
   const helpOv = document.getElementById('helpOverlay');
   const showHelp = (show) => { helpOv.hidden = !show; };
   document.getElementById('helpBtn').addEventListener('click', () => showHelp(true));
+  document.getElementById('handbuchBtn').addEventListener('click', () => {
+    /* Eingebettet in die Hauptseite: die hat die Ueberlagerung schon, und ein eigenes
+       Fenster im iframe waere im Flug nur im Weg. Allein aufgerufen: eigener Reiter. */
+    try {
+      if (window.parent !== window && typeof window.parent.oeffneHandbuch === 'function') {
+        window.parent.oeffneHandbuch();
+        return;
+      }
+    } catch (e) { /* andere Herkunft - dann eben ein eigener Reiter */ }
+    window.open('../handbuch/index.html', '_blank', 'noopener');
+  });
   document.getElementById('helpClose').addEventListener('click', () => showHelp(false));
   helpOv.addEventListener('click', (e) => { if (e.target === helpOv) showHelp(false); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !helpOv.hidden) showHelp(false); });

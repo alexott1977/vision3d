@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Handbuch – Aviate-Vision3D</title>
+<style>
+  :root { --bg:#070d1c; --karte:#0f1b35; --linie:#22345c; --text:#e6eeff; --leise:#9fb3d4;
+          --blau:#9fd0ff; --warn:#ffdca8; --warnbg:#3a2a10; --warnline:#a97b2a; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; background:var(--bg); color:var(--text);
+    font:15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .huelle { max-width: 860px; margin: 0 auto; padding: 18px 16px 80px;
+    padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .unter { color: var(--leise); font-size: 13px; margin: 0 0 18px; }
+  h2 { font-size: 18px; margin: 30px 0 8px; padding-top: 12px; border-top: 1px solid var(--linie); }
+  h3 { font-size: 15px; margin: 18px 0 6px; color: var(--blau); }
+  p, li { color: #d5e2f5; }
+  ul, ol { padding-left: 20px; margin: 6px 0; }
+  li { margin: 3px 0; }
+  b, strong { color: #fff; }
+  code { background:#16243f; border:1px solid var(--linie); border-radius:5px;
+    padding:1px 5px; font-size:13px; color:#cfe3ff; }
+  .karte { background: var(--karte); border: 1px solid var(--linie); border-radius: 12px;
+    padding: 14px 16px; margin: 12px 0; }
+  .warnung { background: var(--warnbg); border: 1px solid var(--warnline); border-radius: 12px;
+    padding: 14px 16px; margin: 14px 0; color: var(--warn); }
+  .warnung b { color: #ffe9c4; }
+  .merke { border-left: 3px solid #5a74b4; padding: 2px 0 2px 12px; margin: 12px 0;
+    color: var(--leise); font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13.5px; }
+  th, td { border: 1px solid var(--linie); padding: 5px 8px; text-align: left; vertical-align: top; }
+  th { background: #16243f; color: #fff; font-weight: 600; }
+  a { color: var(--blau); }
+  .inhalt { background: var(--karte); border: 1px solid var(--linie); border-radius: 12px;
+    padding: 12px 16px; margin: 14px 0 20px; }
+  .inhalt ol { margin: 4px 0; }
+  .inhalt a { text-decoration: none; }
+  .inhalt a:hover { text-decoration: underline; }
+  .oben { position: fixed; right: 14px; bottom: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 50;
+    background: #26447e; color: #fff; border: 1px solid #5a74b4; border-radius: 9px;
+    padding: 8px 13px; font-size: 13px; cursor: pointer; text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="huelle">
+
+<h1>Handbuch – Aviate-Vision3D</h1>
+<p class="unter" id="stand">Beta-Version · A. Ott</p>
+
+<div class="warnung">
+  <b>Zuerst das Wichtigste.</b> Diese App ist <b>kein zugelassenes Luftfahrt-Wetterprodukt</b>
+  und <b>kein amtliches Briefing</b>. Vieles darin sind Schätzungen aus einem Wettermodell, und
+  manches ist gerechnet statt gemessen. Triff keine flugsicherheitsrelevante Entscheidung allein
+  auf dieser Grundlage. Verbindlich sind <b>DWD Flugwetter (pc_met), GAFOR, SIGWX, SIGMET/AIRMET,
+  METAR/TAF, NOTAM und die AIP VFR</b>. Die Verantwortung für den Flug bleibt beim Piloten.
+</div>
+
+<div class="inhalt">
+  <b>Inhalt</b>
+  <ol>
+    <li><a href="#start">In fünf Schritten zur ersten Strecke</a></li>
+    <li><a href="#aufbau">Wie die App aufgebaut ist</a></li>
+    <li><a href="#reiter">Die Reiter der Hauptseite</a></li>
+    <li><a href="#route3d">Route-3D: Karte, Cross-Section, 3D-Sicht</a></li>
+    <li><a href="#wetter">Wetter laden und das Gebiet wählen</a></li>
+    <li><a href="#imflug">Im Flug: GPS, Direct To, Vollbild</a></li>
+    <li><a href="#gelaende">Gelände, Karte und Luftbild</a></li>
+    <li><a href="#quellen">Woher die Daten kommen</a></li>
+    <li><a href="#grenzen">Was die App nicht kann</a></li>
+  </ol>
+</div>
+
+<h2 id="start">1. In fünf Schritten zur ersten Strecke</h2>
+<ol>
+  <li><b>Strecke eintippen.</b> Im Reiter <b>Route-3D</b> oben ins Feld, zum Beispiel
+    <code>EDMA EDMG</code>, dann Enter. Es gehen ICAO-Kennungen, Meldepunkte und Wegpunkte;
+    du kannst die Strecke auch auf der Karte zeichnen.</li>
+  <li><b>Wetter laden.</b> Auf <b>Wetter</b> tippen und das Gebiet wählen. Das ist ein
+    größerer Download – am Boden im WLAN erledigen, nicht kurz vor dem Start.</li>
+  <li><b>Höhe und Geschwindigkeit setzen.</b> Plan-Höhe und TAS eintragen. Der Knopf
+    <b>Vorschlag</b> sucht eine Höhe, die zum Wetter passt.</li>
+  <li><b>Cross-Section ansehen.</b> Gelände, Wolken, Vereisung und Lufträume längs der
+    Strecke. Ein Fingerdruck von einer Sekunde auf das Bild zeigt, was an genau dieser
+    Stelle los ist.</li>
+  <li><b>Gegenlesen.</b> Bevor du fliegst: amtliches Briefing, NOTAM und die AIP VFR.
+    Diese App ersetzt davon nichts.</li>
+</ol>
+
+<h2 id="aufbau">2. Wie die App aufgebaut ist</h2>
+<p>Es gibt zwei Teile, die zusammen in einem Fenster laufen:</p>
+<ul>
+  <li>Die <b>Hauptseite</b> mit den Reitern unten – Berechnung, Flugzeugdaten, Checklisten
+    und so weiter. Hier steht alles, was zum Flugzeug und zur Vorbereitung gehört.</li>
+  <li>Die Seite <b>Route-3D</b> – Karte, Cross-Section und 3D-Sicht. Hier steht alles, was
+    zur Strecke und zum Wetter gehört. Sie ist in die Hauptseite eingebettet, läuft aber
+    für sich und hat ihre eigene Hilfe (<b>? Hilfe</b> oben rechts).</li>
+</ul>
+<p class="merke">Beim Öffnen der App steht Route-3D vorn, weil man meistens zuerst die
+Strecke sehen will. Tippst du auf einen anderen Reiter, schließt sich Route-3D und die
+Hauptseite kommt zurück.</p>
+
+<h2 id="reiter">3. Die Reiter der Hauptseite</h2>
+<table>
+  <tr><th>Reiter</th><th>Wozu</th></tr>
+  <tr><td><b>Route-3D</b></td><td>Karte, Querschnitt und 3D-Sicht deiner Strecke. Hier planst du die Route und siehst das Gelände.</td></tr>
+  <tr><td><b>Berechnung</b></td><td>Masse, Schwerpunkt, Start- und Landestrecke für den gewählten Platz.</td></tr>
+  <tr><td><b>Flugzeugdaten</b></td><td>Leermasse, Hebelarme, Geschwindigkeiten und Verbrauch deiner Muster.</td></tr>
+  <tr><td><b>Flugfunk</b></td><td>Sprechgruppen und Formulierungen zum Nachschlagen.</td></tr>
+  <tr><td><b>Wetter</b></td><td>METAR, TAF und die Wetterquellen für den Platz.</td></tr>
+  <tr><td><b>Wissen</b></td><td>Faustformeln und Rechenwege, zum Nachschlagen im Kopf.</td></tr>
+  <tr><td><b>IFR</b></td><td>Instrumentenverfahren und Wegpunkte.</td></tr>
+  <tr><td><b>Checklisten</b></td><td>Die Listen deiner Muster, Schritt für Schritt.</td></tr>
+  <tr><td><b>Notizblock</b></td><td>Vordrucke zum Mitschreiben von Freigaben und Funk, in englischer Sprache, umschaltbar zwischen ICAO und FAA. Ausfüllbar mit dem Stift oder über die Tastatur.</td></tr>
+  <tr><td><b>Notfall</b></td><td>Gleitgeschwindigkeit, Notverfahren, das Wichtigste schnell erreichbar.</td></tr>
+  <tr><td><b>Ausland</b></td><td>Was im Nachbarland anders ist.</td></tr>
+  <tr><td><b>NOTAM</b></td><td>Hinweise zur Strecke über notambriefing.com.</td></tr>
+  <tr><td><b>Links</b></td><td>Amtliche Quellen: DWD Flugwetter, AIP VFR, NOTAM.</td></tr>
+  <tr><td><b>Einstellungen</b></td><td>Sprache, Einheiten, openAIP-Schlüssel.</td></tr>
+  <tr><td><b>Impressum</b></td><td>Rechtliches, und die vollständige Liste der Datenquellen.</td></tr>
+</table>
+<p class="merke">Den openAIP-Schlüssel trägst du in den <b>Einstellungen</b> ein. Er bleibt
+auf deinem Gerät und steht nirgends im Programmtext. Ohne ihn fehlen die Luftfahrtkarte,
+die Hindernisse und einige Frequenzen.</p>
+
+<h2 id="route3d">4. Route-3D: Karte, Cross-Section, 3D-Sicht</h2>
+<p>Drei Ansichten auf dieselbe Strecke. Oben schaltest du zwischen ihnen um.</p>
+
+<h3>Karte</h3>
+<p>Die Strecke, Lufträume, Plätze, Meldepunkte und – mit openAIP-Schlüssel – die
+Luftfahrtkarte. Du kannst eine Route zeichnen, Punkte einfügen, verschieben und die
+Reihenfolge ändern. Flugpläne aus SkyDemon lassen sich importieren, und die fertige
+Strecke als GPX, SkyDemon-Plan oder MSFS-2024-Plan ausgeben.</p>
+<p class="merke">Die geplante Route ist <b>magenta</b>. Eine Direktstrecke im Flug wird
+<b>cyan</b> gezeichnet, damit man beide im Flug nicht verwechselt.</p>
+
+<h3>Cross-Section</h3>
+<p>Ein Schnitt durch die Atmosphäre längs der Strecke: Gelände, Wolken in ihrer Höhe,
+Niederschlag, Vereisung, Temperatur mit Nullgradgrenze und die Lufträume als Kästen in
+ihrer wirklichen Höhe. Die Plan-Höhe liegt als Linie darin.</p>
+<ul>
+  <li><b>Eine Sekunde drücken</b> zeigt Wetter, Gefahren und Lufträume an genau dieser Stelle.</li>
+  <li><b>− / + / Ganze Strecke</b> zoomt in einen Abschnitt.</li>
+  <li>Unter dem Bild steht die <b>Abschnittstabelle</b>: Kurs, Strecke, Zeit und die
+    Mindesthöhe je Abschnitt.</li>
+</ul>
+
+<h3>3D-Sicht</h3>
+<p>Das Gelände räumlich, mit Strecke, Lufträumen und Wolken. Drei Kameras:
+<b>Außenansicht</b>, <b>Synthetic Vision</b> (Blick aus dem Cockpit mit Fluglage-Anzeigen)
+und <b>Übersicht</b>. Darunter lässt sich die Strecke abspielen.</p>
+
+<h2 id="wetter">5. Wetter laden und das Gebiet wählen</h2>
+<p>Das Wetter kommt als Paket, das du bewusst lädst – nicht nebenbei. Beim Laden wählst du
+das Gebiet:</p>
+<table>
+  <tr><th>Gebiet</th><th>Bereich</th><th>Modell</th></tr>
+  <tr><td><b>Alpen</b></td><td>43–49° N, 4–18° O</td><td>ICON-D2 (2,2 km)</td></tr>
+  <tr><td><b>D-A-CH</b></td><td>43–57,5° N, 0–18° O</td><td>ICON-D2 (2,2 km)</td></tr>
+  <tr><td><b>Europa</b></td><td>35–60° N, 10° W – 30° O</td><td>ICON-D2, außerhalb ICON-EU (6,9 km)</td></tr>
+</table>
+<p>Bei <b>Europa</b> wechselt die Auflösung an der Grenze des ICON-D2-Gebiets sichtbar, und
+bodennahe Werte gibt es aus ICON-EU erst ab 477 m. Außerhalb des gewählten Gebiets arbeitet
+die App ohne Wetter – Gelände und Orte kommen dann weiter, das Wetter nicht.</p>
+<div class="warnung">
+  <b>Das Paket ist eine Momentaufnahme.</b> Es trägt den Lauf des Wettermodells, aus dem es
+  stammt. Ein altes Paket rechnet weiter, ohne dass etwas blinkt – sieh auf den Datenstand,
+  bevor du dich darauf verlässt. Die Flugkategorie ist eine <b>Schätzung</b> aus der
+  Modell-Wolkenbasis, und eine Sichtweite liefert das Modell überhaupt nicht.
+</div>
+
+<h2 id="imflug">6. Im Flug: GPS, Direct To, Vollbild</h2>
+
+<h3>GPS</h3>
+<p><b>GPS an</b> zeigt deine Position auf der Karte und in der 3D-Sicht. Ist die Route
+gesperrt, ändert ein Tippen auf die Karte sie nicht mehr aus Versehen.</p>
+
+<h3>Direct To</h3>
+<p>Weichst du von der Strecke ab, tippst du bei laufendem GPS auf einen Flugplatz oder
+Wegpunkt und wählst <b>➤ Direct To</b>. Dann zeigt die App:</p>
+<ul>
+  <li>die Gerade dorthin in <b>Cyan</b> auf der Karte,</li>
+  <li><b>Kurs</b> (rechtweisend, Großkreis), <b>Entfernung</b> und – sobald du dich bewegst –
+    <b>Restzeit und Ankunftszeit in UTC</b>,</li>
+  <li>wie weit und wohin du <b>drehen</b> musst,</li>
+  <li>die <b>Mindesthöhe</b> längs der Geraden,</li>
+  <li>und im <b>Cross-Section</b> das Gelände und Wetter dieser Geraden statt der Route.</li>
+</ul>
+<p>Die geplante Route bleibt stehen. Das <b>✕</b> im Kasten beendet Direct To.</p>
+<p class="merke">Die Abschnittstabelle unter dem Querschnitt gilt weiter für die
+<b>geplante</b> Route und rechnet dann ohne Wind – das steht auch als Hinweis darüber.</p>
+
+<h3>Vollbild</h3>
+<p>Karte, Cross-Section und 3D-Sicht lassen sich einzeln auf den ganzen Bildschirm legen.
+Im Vollbild bleibt unten eine flache Leiste mit Uhrzeit in UTC, Position und den Knöpfen
+zum Vor- und Zurückspulen von Strecke und Wetter.</p>
+
+<h2 id="gelaende">7. Gelände, Karte und Luftbild</h2>
+<p>Das Geländemodell stammt aus Copernicus DEM, in den Alpen feiner aufgelöst. Über das
+Gelände kannst du in der 3D-Sicht etwas legen:</p>
+<ul>
+  <li><b>Karte/Straßen</b> – die topografische Karte mit Höhenlinien, Orten und Straßen.
+    Zum Navigieren meist die nützlichere Wahl, weil sie Namen trägt.</li>
+  <li><b>Luftbild statt Karte</b> – Satellitenbild (Sentinel-2). Zeigt, was du aus dem
+    Fenster siehst: Felder, Wälder, Seen, Ortschaften. <b>Einzelne Gebäude oder Bahnen
+    sind nicht zu erkennen</b>, dafür ist die Auflösung zu grob.</li>
+</ul>
+<p>Beides braucht Internet und lädt Kacheln nach. Wie fein das Bild wird, hängt an der
+Länge der Strecke: je länger die Strecke, desto gröber das Bild – nicht an der Bildquelle.
+Bei einer kurzen Strecke sind es rund 13 m je Bildpunkt, bei einer sehr langen rund 100 m.</p>
+
+<h2 id="quellen">8. Woher die Daten kommen</h2>
+<table>
+  <tr><th>Was</th><th>Quelle</th></tr>
+  <tr><td>Wetter</td><td>Deutscher Wetterdienst, ICON-D2 und ICON-EU (Open Data)</td></tr>
+  <tr><td>Gelände</td><td>Copernicus DEM GLO-30 (© DLR, Airbus), hochauflösend Mapterhorn</td></tr>
+  <tr><td>Karte</td><td>OpenTopoMap, OpenStreetMap</td></tr>
+  <tr><td>Luftbild</td><td>EOxCloudless (Sentinel-2) von EOX, CC BY-NC-SA 4.0</td></tr>
+  <tr><td>Lufträume, Frequenzen</td><td>open flightmaps (OFMX)</td></tr>
+  <tr><td>Flugplätze</td><td>OurAirports</td></tr>
+  <tr><td>Orte</td><td>GeoNames, außerhalb OpenStreetMap</td></tr>
+  <tr><td>Luftfahrtkarte, Hindernisse</td><td>openAIP (eigener Schlüssel nötig)</td></tr>
+  <tr><td>NOTAM</td><td>notambriefing.com (Verweis, keine eigene Auswertung)</td></tr>
+</table>
+<p>Die vollständige Liste mit allen Lizenzhinweisen steht im Reiter <b>Impressum</b>.</p>
+
+<h2 id="grenzen">9. Was die App nicht kann</h2>
+<ul>
+  <li><b>Kein amtliches Briefing.</b> Kein Ersatz für DWD Flugwetter, GAFOR, SIGWX,
+    SIGMET/AIRMET, METAR/TAF, NOTAM und die AIP VFR.</li>
+  <li><b>Keine Navigationszulassung.</b> Die Darstellung ist zur Vorplanung und zur
+    Lagebeurteilung gedacht. Maßgeblich ist die ICAO-Karte.</li>
+  <li><b>Mindesthöhen sind eine Planungshilfe</b>, kein amtliches Minimum. Gerechnet wird
+    der höchste Punkt im Korridor plus Zuschlag, abgetastet in einem Raster – ein schmaler
+    Grat dazwischen kann durchrutschen. Masten, Seilbahnen und Windräder sind darin
+    <b>nicht</b> enthalten; dafür müssen die Hindernisse geladen sein. Rechtlich gelten
+    SERA.5005(f) und die Angaben der ICAO-Karte.</li>
+  <li><b>Betriebszeiten und PPR</b> stehen nur bei einem Teil der Plätze in den Daten. Wo
+    nichts steht, heißt das <b>nicht</b>, dass der Platz offen ist – die Quelle schweigt
+    dazu. Verbindlich ist die AIP VFR; im Zweifel anrufen.</li>
+  <li><b>Sonnenauf- und -untergang</b> sind astronomisch gerechnet, ohne Geländehorizont:
+    hinter einem Berg wird es früher dunkel. Maßgeblich sind die amtlichen Zeiten.</li>
+  <li><b>Die Wetterwerte sind Modellwerte.</b> Sie sind nicht gemessen, und sie sind kein
+    Ersatz für das, was du aus dem Fenster siehst.</li>
+</ul>
+
+<div class="warnung">
+  <b>Und zum Schluss dasselbe wie am Anfang.</b> Diese App unterstützt die Vorbereitung.
+  Die Entscheidung, ob ein Flug stattfindet und wie er geführt wird, trifft der Pilot –
+  auf Grundlage der amtlichen Unterlagen.
+</div>
+
+</div>
+<a class="oben" href="#">▲ nach oben</a>
+<script>
+  // Versionszeile aus der Hauptseite uebernehmen, damit im Handbuch derselbe Stand steht
+  // wie in der App - ohne die Zahl hier ein zweites Mal zu pflegen.
+  (function () {
+    try {
+      var v = new URLSearchParams(location.search).get('v');
+      if (v) document.getElementById('stand').textContent = 'Stand ' + v + ' · Beta-Version · A. Ott';
+    } catch (e) {}
+  })();
+</script>
+</body>
+</html>
