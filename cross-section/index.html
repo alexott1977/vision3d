@@ -1660,6 +1660,7 @@ async function ausGelaendeHolen() {
   view3d.routeRef = null;
   if (view3d.THREE) update3d();
   drawSection();
+  legsSoon();   // die Mindesthoehe je Abschnitt haengt am nachgeladenen Gelaende
   const teile = [];
   if (n) teile.push(`${n} Geländekacheln`);
   if (o) teile.push(`${o} Orte`);
@@ -3278,10 +3279,17 @@ function msaAbschnitt(a, b) {
 }
 
 /* Einmal je Route rechnen, nicht bei jedem Neuzeichnen: die Tastpunkte kosten zwar
-   wenig, aber renderLegs laeuft oft. */
+   wenig, aber renderLegs laeuft oft.
+
+   Im Schluessel steht auch, wie viel Gelaende gerade vorliegt. Ohne das merkte sich die
+   App beim ersten Zeichnen ein leeres Ergebnis - die Kacheln kommen erst Sekunden
+   spaeter - und die Spalte zeigte dauerhaft "keine Hoehendaten", obwohl terrainAt
+   laengst antwortete. Genau dieser Fehler ist mir bei der Platzrunde schon einmal
+   unterlaufen. */
 function msaAlle(wp) {
   const schl = wp.map((w) => `${w.lat.toFixed(4)},${w.lon.toFixed(4)}`).join('|')
-    + `|${Array.isArray(state.hindAll) ? state.hindAll.length : 0}`;
+    + `|${Array.isArray(state.hindAll) ? state.hindAll.length : 0}`
+    + `|${ausTiles.size}|${DEM ? 1 : 0}|${hasWx() ? 1 : 0}`;
   if (state.msaKey === schl && state.msaListe) return state.msaListe;
   const out = [];
   for (let k = 0; k < wp.length - 1; k++) out.push(msaAbschnitt(wp[k], wp[k + 1]));
