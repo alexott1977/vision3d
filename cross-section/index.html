@@ -140,6 +140,15 @@
     .view3d { margin: 10px 0 4px; }
     .view3dcanvas { position: relative; width: 100%; height: clamp(320px, 56vh, 640px); height: clamp(320px, 56svh, 640px); border-radius: 12px; overflow: hidden; background: #070d1c; border: 1px solid var(--line); }
     .view3dcanvas canvas { display: block; width: 100%; height: 100%; }
+    /* Pflichtnennung der Bildquelle, solange das Luftbild liegt. Klein, aber lesbar und
+       im Bild - die Lizenz verlangt sie "in proximity to the usage". */
+    /* Rechts unten sitzt der Vollbild-Knopf (rund 44 px) - dort bleibt Platz, sonst liegt
+       die Nennung darauf und man trifft den Knopf nicht mehr. */
+    #satAttr { position: absolute; left: 4px; right: 54px; bottom: 3px; z-index: 30;
+      padding: 2px 6px; border-radius: 6px; background: rgba(7,13,28,.72); color: #cfe0f5;
+      font-size: 9.5px; line-height: 1.25; pointer-events: auto; }
+    #satAttr a { color: #9ecbff; }
+    .view3dcanvas.fsview #satAttr { bottom: calc(3px + env(safe-area-inset-bottom)); }
     /* Vollbild-Knopf unten rechts für Karte, Querschnitt und 3D/Synthetic Vision */
     .fsbtn { position: absolute; z-index: 1200; bottom: 8px; right: 8px; width: 36px; height: 36px; border-radius: 9px; border: 1px solid #5a74b4; background: rgba(12,20,40,0.82); color: #fff; font-size: 17px; line-height: 1; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
     .fsbtn:hover { background: rgba(30,48,90,0.95); }
@@ -899,6 +908,7 @@
         <label title="Masten, Türme, Schornsteine, Windräder und große Gebäude aus openAIP, ab 30 m über Grund. Braucht den openAIP-Schlüssel. Keine Seilbahnseile – die führt openAIP nicht."><input id="flyObst" type="checkbox"> Hindernisse</label>
         <label><input id="flyPlaces" type="checkbox" checked> Orte &amp; Plätze</label>
         <label><input id="flyMap" type="checkbox"> Karte/Straßen (online)</label>
+        <label title="Satellitenbild statt topografischer Karte über dem Gelände. Sentinel-2 (EOX), 10 m Bodenauflösung – Felder, Wälder und Ortschaften sind zu erkennen, einzelne Gebäude oder Bahnen nicht. Zeigt, was du aus dem Fenster siehst; zum Navigieren ist die Karte mit Höhenlinien und Namen nützlicher."><input id="flySat" type="checkbox"> Luftbild statt Karte (online)</label>
         <label title="Mit GPS, Simulation und beim Abspielen: Name, Klasse und Frequenz des nächsten Luftraums"><input id="asWarnOn" type="checkbox"> Luftraumwarnung 2 min vorher</label>
         <label title="Position aus dem Microsoft Flight Simulator (MSFS 2024) über fs2ff. Beim Anhaken erscheint die Anleitung."><input id="flySim" type="checkbox"> Simulation (fs2ff-AHRS-Calc)</label>
         <label title="Wie Simulation (fs2ff-AHRS-Calc), aber Längs- und Querneigung werden unverändert übernommen statt bei Unsinn gerechnet. Nur sinnvoll, wenn der Simulator brauchbare Lagewerte liefert."><input id="flySimRoh" type="checkbox"> Simulation (fs2ff – AHRS Sim) ★</label>
@@ -961,7 +971,7 @@
     <p data-for="map" id="mapHint"></p>
     <p data-for="xs">1 Sekunde auf eine Stelle im Querschnitt drücken: Gefahren (Gewitter, Vereisung, Niederschlag, Windscherung, Wolken, Sicht), Wetter auf deiner Flughöhe, Lufträume und amtliche Warnungen. Kurz auf einen Luftraum tippen zeigt seine Kurzinfo. Die Route änderst du unter „Karte“.</p>
     <p data-for="3d">Ein kleines Flugzeug zeigt deine Position in Flugrichtung. Kamera fliegt die Strecke auf Plan-Höhe ab. <b>Flugmodus:</b> Klick oben auf „GPS an“ – dann folgt die Synthetic Vision deiner GPS-Position und deiner <b>echten GPS-Höhe</b> gegenüber dem Gelände (Höhe und AGL im HUD). Gelände: 15 km links und rechts der Strecke hochauflösend (ca. 3 m, nach Klick auf „Wetter“), sonst Höhenmodell. Städte und Flugplätze sind beschriftet. Wolken aus den Wetterdaten – mit „Wolken“ ein-/ausblendbar, so wie man sie im Flug erwartet (Basis/Obergrenze aus dem Modell). Niederschlag wird flächig dort gezeigt, wo er ist: Regen blau, Schnee weiß, Hagel gelb, Gewitter als Blitz, Vereisung als dunkelblaue Schneeflocke (Schätzung); Nebel als Band entlang der Strecke. Lufträume als Wände (mit openAIP-Schlüssel und eingeschalteten Lufträumen). Im Flugmodus kommen Fahrt (GS) und Höhe aus dem GPS; <b>Querneigung, Längsneigung und Kompasskurs</b> aus dem Lagesensor des Geräts (Freigabe beim Einschalten). Beim Einschalten gilt deine Haltung des Geräts als gerade, mit <b>„Horizont 0"</b> stellst du sie neu ein. Der Kurs oben zeigt die Quelle (GPS/MAG/RTE). Je nach Einbaulage kann die Lage abweichen – kein Ersatz für Bordinstrumente. GPS-Höhe ist geometrisch und kann von der barometrischen Höhe abweichen.</p>
-    <p>Hilfsmittel für die Planung, kein offizielles Briefing. Vor dem Flug immer das amtliche Briefing und die NOTAM prüfen.<br>Wetter: Deutscher Wetterdienst (DWD), ICON-D2 · Bewölkung je Höhe: ICON-D2 (DWD Open Data), bei älteren Datenpaketen Live-Bewölkung über Open-Meteo (open-meteo.com, CC BY 4.0) · Flugplätze: OurAirports · Gelände: Copernicus DEM GLO-30 © DLR und Airbus, hochauflösend Mapterhorn (mapterhorn.com/attribution) · Orte: GeoNames (CC BY 4.0) · Karte: OpenTopoMap, OpenStreetMap · Lufträume und Funkfrequenzen: open flightmaps (public license) · IFR-Wegpunkte: OpenNav (opennav.com) · VFR-Meldepunkte: CUP-Datei (SeeYou-Format), Zuordnung zum Flugplatz gerechnet über den nächstgelegenen Platz (OurAirports) — nicht amtlich, maßgeblich ist die AIP VFR; ab Zoom 10 sichtbar, Antippen setzt sie in die Route · GAFOR-Routen: hubair.de (nicht zur Navigation) · Webcam-Links: flyalps.de (AT), jetag.ch (CH) · Luftfahrtkarte: openAIP (eigener Schlüssel, nicht kommerziell lizenziert). Die Karte braucht Internet. Beim „Wetter laden“ wählst du das Gebiet: <b>Alpen</b> (43–49° N, 4–18° O), <b>D-A-CH</b> (43–57,5° N, 0–18° O) oder <b>Europa</b> (35–60° N, 10° W–30° O). Alpen und D-A-CH sind reines ICON-D2 (2,2 km); bei Europa kommen die Werte außerhalb des ICON-D2-Gebiets aus ICON-EU (6,9 km, bodennah erst ab 477 m) und das Gitter ist gröber — an der Grenze wechselt die Auflösung sichtbar. Außerhalb des gewählten Gebiets arbeitet die App ohne Wetter: Gelände kommt dann von Mapterhorn, Orte von OpenStreetMap (ODbL) über Overpass, Flugplätze auf Wunsch aus der weltweiten OurAirports-Liste.<br>Flugkategorie ist eine Schätzung aus der Modell-Wolkenbasis. Nebel, Niederschlag und Gewitter kommen aus dem Wettercode des Modells; die Sichtweite ist eine grobe Schätzung, das Modell liefert keine Sicht.</p>
+    <p>Hilfsmittel für die Planung, kein offizielles Briefing. Vor dem Flug immer das amtliche Briefing und die NOTAM prüfen.<br>Wetter: Deutscher Wetterdienst (DWD), ICON-D2 · Bewölkung je Höhe: ICON-D2 (DWD Open Data), bei älteren Datenpaketen Live-Bewölkung über Open-Meteo (open-meteo.com, CC BY 4.0) · Flugplätze: OurAirports · Gelände: Copernicus DEM GLO-30 © DLR und Airbus, hochauflösend Mapterhorn (mapterhorn.com/attribution) · Orte: GeoNames (CC BY 4.0) · Karte: OpenTopoMap, OpenStreetMap · Luftbild über dem 3D-Gelände: EOxCloudless (Sentinel-2 cloudless) von EOX IT Services GmbH, enthält veränderte Copernicus-Sentinel-Daten, CC BY-NC-SA 4.0 – nicht kommerziell · Lufträume und Funkfrequenzen: open flightmaps (public license) · IFR-Wegpunkte: OpenNav (opennav.com) · VFR-Meldepunkte: CUP-Datei (SeeYou-Format), Zuordnung zum Flugplatz gerechnet über den nächstgelegenen Platz (OurAirports) — nicht amtlich, maßgeblich ist die AIP VFR; ab Zoom 10 sichtbar, Antippen setzt sie in die Route · GAFOR-Routen: hubair.de (nicht zur Navigation) · Webcam-Links: flyalps.de (AT), jetag.ch (CH) · Luftfahrtkarte: openAIP (eigener Schlüssel, nicht kommerziell lizenziert). Die Karte braucht Internet. Beim „Wetter laden“ wählst du das Gebiet: <b>Alpen</b> (43–49° N, 4–18° O), <b>D-A-CH</b> (43–57,5° N, 0–18° O) oder <b>Europa</b> (35–60° N, 10° W–30° O). Alpen und D-A-CH sind reines ICON-D2 (2,2 km); bei Europa kommen die Werte außerhalb des ICON-D2-Gebiets aus ICON-EU (6,9 km, bodennah erst ab 477 m) und das Gitter ist gröber — an der Grenze wechselt die Auflösung sichtbar. Außerhalb des gewählten Gebiets arbeitet die App ohne Wetter: Gelände kommt dann von Mapterhorn, Orte von OpenStreetMap (ODbL) über Overpass, Flugplätze auf Wunsch aus der weltweiten OurAirports-Liste.<br>Flugkategorie ist eine Schätzung aus der Modell-Wolkenbasis. Nebel, Niederschlag und Gewitter kommen aus dem Wettercode des Modells; die Sichtweite ist eine grobe Schätzung, das Modell liefert keine Sicht.</p>
   </details>
 </main>
 
@@ -7431,7 +7441,8 @@ function buildTerrain(T) {
   v.terrainBaseMat = mesh.material;
   v.terrainHgt = hgt;   // fürs Umfärben, wenn „Karte/Straßen“ an- oder ausgeschaltet wird
   if (v.terrainTex) { try { v.terrainTex.dispose(); } catch (e) {} v.terrainTex = null; }
-  v.terrainTexKey = null;
+  if (v.satTex) { try { v.satTex.dispose(); } catch (e) {} v.satTex = null; }
+  v.texKeys = {};
   if (v.terrainTexOn) applyTerrainTexture();
   v.grid = { rows, offs, NX, nA, pos };
   v.groundMax = null;
@@ -7545,8 +7556,28 @@ function pruefeTileGrenze() {
 }
 // Wie viel die Gelaendekarte auf DIESEM Geraet hoechstens kostet - die Zahl im Hinweis soll
 // halten, was sie verspricht, und auf dem Handy faellt die Grenze kleiner aus als am Rechner.
-function texMb() { pruefeTileGrenze(); return Math.max(1, Math.round(TILE_MAX * TILE_MB_JE_KACHEL)); }
+function texMb(quelle) {
+  pruefeTileGrenze();
+  const mb = (quelle || texQuelle()) === 'sat' ? TILE_MB_SAT : TILE_MB_JE_KACHEL;
+  return Math.max(1, Math.round(TILE_MAX * mb));
+}
 const TILE_URL = (z, x, y) => `https://${'abc'[(x + y) % 3]}.tile.opentopomap.org/${z}/${x}/${y}.png`;
+/* Luftbild statt Landkarte: Sentinel-2 cloudless von EOX. Ganz Europa, ohne Schluessel,
+   10 m Bodenaufloesung.
+   Warum nicht Esri World Imagery oder swisstopo, die 0,25-0,3 m liefern? Weil diese App die
+   Aufloesung gar nicht zeigen kann: die Zoomstufe richtet sich nach der Streckenlaenge, und
+   gemessen sind das 12,8 m/Pixel bei 26 NM, 25,6 bei 66 NM, 51 bei 120 NM und 102 bei 250 NM.
+   Die Grenze setzt die Texturgroesse (20x20 Kacheln aus Ruecksicht auf Handys), nicht der
+   Download. Hohe Aufloesung waere also weggeworfen - und ihre Lizenzlage ist unklar,
+   waehrend EOX klar und schriftlich erlaubt ist.
+   Lizenz: CC BY-NC-SA 4.0 fuer die Jahrgaenge 2018-2025. Nicht kommerziell, und die Nennung
+   ist Pflicht "in proximity to the usage" - darum steht sie in der 3D-Sicht selbst, nicht nur
+   im Impressum. Der Jahrgang gehoert in den Nennungstext, darum beide aus einer Zahl. */
+const SAT_JAHR = 2025;
+const TILE_URL_SAT = (z, x, y) => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${SAT_JAHR}_3857/default/g/${z}/${y}/${x}.jpg`;
+const SAT_NENNUNG = `EOxCloudless ${SAT_JAHR} \u00b7 EOX IT Services GmbH \u00b7 enth\u00e4lt ver\u00e4nderte Copernicus-Sentinel-Daten ${SAT_JAHR} \u00b7 CC BY-NC-SA 4.0`;
+const TILE_MB_SAT = 0.014;   // gemessen: 11-14 KB je Kachel, gegen 45 KB bei OpenTopoMap
+function texQuelle() { return view3d.satOn ? 'sat' : 'topo'; }
 // Die Luftfahrtkacheln von openAIP sind DURCHSICHTIG - sie zeigen Lufträume, Plätze und
 // Funkfeuer, aber keinen Untergrund. Darum werden sie nicht statt der Höhenfarben gezeichnet,
 // sondern darüber: Die Leinwand wird weiß gefüllt, und das Geländemodell behält seine
@@ -7588,12 +7619,14 @@ async function vorladeGelaendekarte() {
     if (nxz * nyz <= TILE_MAX && nxz <= TILE_DIM_MAX && nyz <= TILE_DIM_MAX) break;
   }
   const jobs = [];
-  for (let tx = xt0; tx <= xt1; tx++) for (let ty = yt0; ty <= yt1; ty++) jobs.push(loadTile(TILE_URL(z, tx, ty)));
-  setStatus(`Landkarte f\u00fcrs Gel\u00e4nde wird geladen (${jobs.length} Kacheln) \u2026`);
+  const satV = texQuelle() === 'sat';
+  for (let tx = xt0; tx <= xt1; tx++) for (let ty = yt0; ty <= yt1; ty++) jobs.push(loadTile(satV ? TILE_URL_SAT(z, tx, ty) : TILE_URL(z, tx, ty)));
+  setStatus(`${satV ? 'Luftbild' : 'Landkarte'} f\u00fcrs Gel\u00e4nde wird geladen (${jobs.length} Kacheln) \u2026`);
   await Promise.all(jobs);
   return jobs.length;
 }
-async function applyTerrainTexture(net = false, quelle = 'topo') {
+async function applyTerrainTexture(net = false, quelle = null) {
+  quelle = quelle || texQuelle();   // 'topo' | 'sat' | 'oa'
   pruefeTileGrenze();
   const oaKey = quelle === 'oa' ? localStorage.getItem('querschnitt.oaKey') : null;
   if (quelle === 'oa' && !oaKey) { showTerrainTex('aus'); return; }   // ohne Schluessel nur Hoehenfarben
@@ -7603,12 +7636,15 @@ async function applyTerrainTexture(net = false, quelle = 'topo') {
   // Strecke ab, löst die neue Position ein Nachladen aus, statt beim alten (weit entfernten) Ausschnitt zu bleiben.
   const posKey = (v.flight && state.pos) ? `|p${state.pos.lat.toFixed(1)},${state.pos.lon.toFixed(1)}` : '';
   const key = quelle + '|' + (state.route && state.route.length ? state.route.length.toFixed(1) : '') + '|' + (el.route.value || '') + posKey;
-  const fertig = quelle === 'oa' ? v.oaTex : v.terrainTex;
-  if (fertig && v.terrainTexKey === key) { showTerrainTex(quelle); return; }   // schon gebaut
+  const fertig = quelle === 'oa' ? v.oaTex : quelle === 'sat' ? v.satTex : v.terrainTex;
+  /* Je Quelle ein eigener Schluessel. Mit einem gemeinsamen wuerde jedes Umschalten zwischen
+     Karte und Luftbild neu herunterladen, obwohl beide Texturen noch im Speicher liegen. */
+  if (!v.texKeys) v.texKeys = {};
+  if (fertig && v.texKeys[quelle] === key) { showTerrainTex(quelle); return; }   // schon gebaut
   // Für dieselbe Strecke und im Flug (GPS) genügt das einmal gegebene Ja
   const n = state.net;
   if (!net && n.tex !== netScope() && !(v.flight && n.tex !== null)) {
-    showTerrainTex((quelle === 'oa' ? v.oaTex : v.terrainTex) ? quelle : 'aus');
+    showTerrainTex(fertig ? quelle : 'aus');
     if (planning()) setStatus('Die 3D-Landkarte lädt zusammen mit dem Wetter, sobald du „Wetter laden“ antippst.');
     checkNet();
     return;
@@ -7639,19 +7675,19 @@ async function applyTerrainTexture(net = false, quelle = 'topo') {
   }
   const nx = xt1 - xt0 + 1, ny = yt1 - yt0 + 1;
   const cv = document.createElement('canvas'); cv.width = nx * TILE_SIZE; cv.height = ny * TILE_SIZE;
-  const cx = cv.getContext('2d'); cx.fillStyle = quelle === 'oa' ? '#ffffff' : '#c8d8c0'; cx.fillRect(0, 0, cv.width, cv.height);
+  const cx = cv.getContext('2d'); cx.fillStyle = quelle === 'oa' ? '#ffffff' : quelle === 'sat' ? '#1d2b1d' : '#c8d8c0'; cx.fillRect(0, 0, cv.width, cv.height);
   let okTiles = 0;
   const jobs = [];
   for (let tx = xt0; tx <= xt1; tx++) for (let ty = yt0; ty <= yt1; ty++) {
-    jobs.push(loadTile(quelle === 'oa' ? TILE_URL_OA(z, tx, ty, oaKey) : TILE_URL(z, tx, ty)).then((img) => { if (img) { cx.drawImage(img, (tx - xt0) * TILE_SIZE, (ty - yt0) * TILE_SIZE); okTiles++; } }));
+    jobs.push(loadTile(quelle === 'oa' ? TILE_URL_OA(z, tx, ty, oaKey) : quelle === 'sat' ? TILE_URL_SAT(z, tx, ty) : TILE_URL(z, tx, ty)).then((img) => { if (img) { cx.drawImage(img, (tx - xt0) * TILE_SIZE, (ty - yt0) * TILE_SIZE); okTiles++; } }));
   }
   await Promise.all(jobs);
   const allTiles = nx * ny;
   if (!okTiles) {
-    setStatus(v.terrainTex ? 'Kartenkacheln nicht erreichbar – vorherige Karte bleibt.' : 'Kartenkacheln nicht erreichbar.', true);
+    setStatus(fertig ? 'Kartenkacheln nicht erreichbar – vorheriges Bild bleibt.' : 'Kartenkacheln nicht erreichbar.', true);
     return;
   }
-  if (okTiles < allTiles && v.terrainTex) {
+  if (okTiles < allTiles && fertig) {
     // Unvollständig geladen (z. B. Funkloch mittendrin): die schon gezeigte Karte bleibt, statt sie
     // durch eine mit Lücken zu ersetzen.
     setStatus(`Kartenkacheln unvollständig geladen (${okTiles}/${allTiles}) – vorherige Karte bleibt.`, true);
@@ -7669,12 +7705,12 @@ async function applyTerrainTexture(net = false, quelle = 'topo') {
     uv[j + 1] = 1 - (latToTileY(lat, z) * TILE_SIZE - originY) / cv.height; // Textur flipY = true
   }
   mesh.geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
-  const altTex = quelle === 'oa' ? v.oaTex : v.terrainTex;
+  const altTex = quelle === 'oa' ? v.oaTex : quelle === 'sat' ? v.satTex : v.terrainTex;
   if (altTex) { try { altTex.dispose(); } catch (e) {} }
-  if (quelle === 'oa') v.oaTex = tex; else v.terrainTex = tex;
-  v.terrainTexKey = key;
+  if (quelle === 'oa') v.oaTex = tex; else if (quelle === 'sat') v.satTex = tex; else v.terrainTex = tex;
+  v.texKeys[quelle] = key;
   showTerrainTex(quelle);
-  setStatus(`Kartentextur geladen (Zoom ${z}, ${okTiles} Kacheln).`);
+  setStatus(`${quelle === 'sat' ? 'Luftbild' : 'Kartentextur'} geladen (Zoom ${z}, ${okTiles} Kacheln).`);
 }
 
 // Drei Zustaende: 'topo' = Landkarte deckend, 'oa' = Luftfahrtauflage ueber den Hoehenfarben,
@@ -7688,6 +7724,12 @@ function showTerrainTex(wie) {
     if (!v.terrainTexMat) v.terrainTexMat = new T.MeshBasicMaterial({ side: T.DoubleSide });
     v.terrainTexMat.map = v.terrainTex; v.terrainTexMat.needsUpdate = true;
     mesh.material = v.terrainTexMat;
+  } else if (modus === 'sat' && v.satTex) {
+    /* Wie bei der Landkarte ein unbeleuchtetes Material: das Luftbild bringt den Sonnenstand
+       vom Aufnahmetag schon mit, eigene Beleuchtung daraufzurechnen verdoppelt die Schatten. */
+    if (!v.satMat) v.satMat = new T.MeshBasicMaterial({ side: T.DoubleSide });
+    v.satMat.map = v.satTex; v.satMat.needsUpdate = true;
+    mesh.material = v.satMat;
   } else if (modus === 'oa' && v.oaTex) {
     if (!v.oaMat) v.oaMat = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide });
     v.oaMat.map = v.oaTex; v.oaMat.needsUpdate = true;
@@ -7695,7 +7737,30 @@ function showTerrainTex(wie) {
   } else {
     mesh.material = v.terrainBaseMat;
   }
+  satNennungZeigen(mesh.material === v.satMat);
   schedule3d();
+}
+
+/* Die Lizenz von EOX verlangt die Nennung sichtbar und NAHE der Nutzung, nicht nur im
+   Impressum. Darum eine Zeile im Bild der 3D-Sicht, solange das Luftbild liegt. */
+function satNennungZeigen(an) {
+  const host = document.getElementById('view3d');
+  if (!host) return;
+  let el3 = document.getElementById('satAttr');
+  /* Beim Start der 3D-Sicht wird der Behaelter mit host.textContent = '' geleert, bevor die
+     Leinwand hineinkommt. Ein Element aus dem Markup waere dann weg - darum wird es hier
+     angelegt, sooft es fehlt. */
+  if (!el3) {
+    if (!an) return;
+    el3 = document.createElement('div');
+    el3.id = 'satAttr';
+    /* Die Lizenz verlangt bei Online-Veroeffentlichung die Verweise mit im Text. */
+    el3.innerHTML = '<a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless ' + SAT_JAHR
+      + '</a> \u00b7 EOX IT Services GmbH \u00b7 enth\u00e4lt ver\u00e4nderte Copernicus-Sentinel-Daten ' + SAT_JAHR
+      + ' \u00b7 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>';
+    host.appendChild(el3);
+  }
+  el3.hidden = !an;
 }
 
 function setTerrainTexture(on) {
@@ -14406,7 +14471,8 @@ function netMissing() {
   if (!state.manifest) list.push({ why: 'leer', key: 1, text: 'Auf diesem Gerät sind noch keine Flugplätze gespeichert. Jetzt laden? Rund 0,5 MB.' });
   else {
     // Ist die Route noch in Arbeit, holt „Wetter laden" die 3D-Landkarte mit
-    if (state.route && !plan && show3d() && view3d.terrainTexOn && view3d.terrainMesh && !view3d.terrainTex) list.push({ why: '3d', key: 1, text: `Landkarte für die 3D-Sicht nachladen? Höchstens ${texMb()} MB.` });
+    const satV = texQuelle() === 'sat';
+    if (state.route && !plan && show3d() && view3d.terrainTexOn && view3d.terrainMesh && !(satV ? view3d.satTex : view3d.terrainTex)) list.push({ why: '3d', key: 1, text: `${satV ? 'Luftbild' : 'Landkarte'} für die 3D-Sicht nachladen? Höchstens ${texMb()} MB.` });
     if (n.dem && !plan && show3d() && view3d.far) list.push({ why: 'dem', key: 1, text: `Geländehöhen abseits der Strecke nachladen? Einmalig rund ${DEM_MB} MB.` });
     if (state.radarOn && (!plan || n.radarAsked)) {
       const R = radarState(), old = (R.obs || []).length ? Date.now() - R.fetchedAt : 0;
@@ -15137,6 +15203,23 @@ function init() {
   flyMap.addEventListener('change', () => {
     localStorage.setItem('querschnitt.terrainTex', flyMap.checked ? '1' : '0');
     setTerrainTexture(flyMap.checked);
+  });
+  // Luftbild statt Landkarte. Beides sind Texturen ueber demselben Gelaendenetz, darum
+  // schaltet das Luftbild die Textur mit ein, wenn sie noch aus war - sonst waere der
+  // Haken wirkungslos und niemand saehe, warum.
+  const flySat = document.getElementById('flySat');
+  view3d.satOn = localStorage.getItem('querschnitt.terrainSat') === '1';
+  flySat.checked = view3d.satOn;
+  flySat.addEventListener('change', () => {
+    view3d.satOn = flySat.checked;
+    localStorage.setItem('querschnitt.terrainSat', flySat.checked ? '1' : '0');
+    if (flySat.checked && !flyMap.checked) {
+      flyMap.checked = true;
+      localStorage.setItem('querschnitt.terrainTex', '1');
+      setTerrainTexture(true);
+      return;
+    }
+    if (view3d.terrainTexOn) applyTerrainTexture();
   });
   // IFR-Wegpunkte: an oder aus, die Wahl wird gemerkt
   state.navOn = localStorage.getItem('querschnitt.navOn') !== '0';
