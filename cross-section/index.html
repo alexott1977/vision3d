@@ -160,9 +160,11 @@
     #fsPlay #fsWxBack, #fsPlay #fsWxFwd { padding: 4px 7px; font-size: 12px; }
     /* Griff deutlich größer als am Querschnitt: im Vollbild wird mit dem Daumen gezogen,
        oft im Flug und nicht ruhig. */
-    #fsPlay #fsTime { flex: 1 1 120px; min-width: 90px; max-width: 240px; height: 30px;
-      accent-color: #d06cff; cursor: pointer; }
-    #fsPlay #fsTime:disabled { opacity: .4; cursor: default; }
+    #fsPlay #fsTime, #fsPlay #fsPos { flex: 1 1 110px; min-width: 80px; max-width: 220px;
+      height: 30px; cursor: pointer; }
+    #fsPlay #fsTime { accent-color: #d06cff; }   /* Wetter, wie der Zeitstrahl am Querschnitt */
+    #fsPlay #fsPos  { accent-color: #7aa8ff; }   /* Strecke, wie die Streckenbedienung */
+    #fsPlay #fsTime:disabled, #fsPlay #fsPos:disabled { opacity: .4; cursor: default; }
     #fsPlay .zt { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
     #fsPlay .zlab { opacity: .72; font-weight: 400; }
     .fsview { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; margin: 0 !important; max-width: none !important; border: 0 !important; border-radius: 0 !important; z-index: 9000 !important; background: #070d1c; }
@@ -760,6 +762,7 @@
   <button id="fsWxBack" type="button" title="Einen Zeitschritt zurück" aria-label="Einen Zeitschritt zurück">⏴</button>
   <button id="fsPlayWx" type="button" title="Die Wettervorhersage im Zeitverlauf abspielen">▶ Wetter</button>
   <button id="fsWxFwd" type="button" title="Einen Zeitschritt vor" aria-label="Einen Zeitschritt vor">⏵</button>
+  <input id="fsPos" type="range" min="0" max="1000" step="1" value="0" title="Die Strecke vor- und zurückfahren" aria-label="Position auf der Strecke">
   <input id="fsTime" type="range" min="0" max="0" step="1" value="0" title="Durch die Vorhersage fahren" aria-label="Vorhersagezeit (Zeitstrahl)">
   <span class="zt"><span class="zlab">Wetter</span> <span id="fsZWx">–</span></span>
   <span class="zt"><span class="zlab">an Bord</span> <span id="fsZBord">–</span></span>
@@ -792,6 +795,7 @@
   <div class="card flightbar" id="flightBar">
     <label>Höhe <input id="alt" type="number" min="0" max="25000" step="500" value="7500" inputmode="numeric" aria-label="Plan-Höhe in Fuß"> ft</label>
     <label>TAS <input id="tas" type="number" min="30" max="250" step="5" value="120" inputmode="numeric" aria-label="Wahre Eigengeschwindigkeit in Knoten"> kt</label>
+    <label>Steigen <input id="steigFpm" type="number" min="0" max="3000" step="50" value="500" inputmode="numeric" aria-label="Steigrate in Fuß pro Minute, für den Steigflugende-Punkt TOC"> ft/min</label>
     <button id="suggest" type="button" title="Sucht eine Höhe mit wenig Wolken, gutem Wind und Abstand zum Gelände">Vorschlag</button>
   </div>
   <div id="suggestOut" class="suggest" hidden></div>
@@ -6840,6 +6844,39 @@ function pfadFrei(sp, sKm, gelaendeM) {
   return (sp.pfadM(sKm) - gelaendeM) * FT_PER_M;
 }
 
+/* Steigflugende (TOC). Gerechnet wird, was die Seite wirklich weiss: Platzhoehe am
+   Start aus dem Gelaende, Plan-Hoehe aus dem Feld daneben, Steigrate und Fahrt ebenso
+   aus Feldern. Erfunden wird nichts - fehlt eine der Zahlen oder liegt die Plan-Hoehe
+   nicht ueber dem Startplatz, gibt es kein TOC.
+
+   Die Rechnung ist bewusst einfach: gleichbleibende Steigrate und gleichbleibende
+   Fahrt. In Wahrheit nimmt die Steigrate mit der Hoehe ab - die Steigflugtabelle der
+   DR 400 zeigt 667 ft/min bis 3000 ft, aber nur 353 ft/min zwischen 5500 und 8500 ft.
+   Das TOC liegt also in der Regel weiter draussen als hier gezeichnet, nicht naeher.
+   Deshalb steht die verwendete Rate am Schild. */
+function steigProfil(sdRoh, samplesRoh, NRoh) {
+  if (!state.route) return null;
+  const samples = samplesRoh || state.route.samples;
+  if (!samples || !samples.length) return null;
+  const N = NRoh || samples.length;
+  const sd = sdRoh;
+  const ausPaket = !!(sd && sd.terrain && sd.terrain.length >= N);
+  const ga = view3d.groundAt;
+  if (!ausPaket && typeof ga !== 'function') return null;
+  const startM = ausPaket ? sd.terrain[0] : ga(samples[0].lat, samples[0].lon) * 1000;
+  if (!Number.isFinite(startM)) return null;
+  const planM = (Number((document.getElementById('alt') || {}).value) || 0) / FT_PER_M;
+  const fpm = Number((document.getElementById('steigFpm') || {}).value) || 0;
+  const kt = Number((document.getElementById('tas') || {}).value) || 0;
+  if (!(fpm > 0) || !(kt > 0)) return null;
+  const aufM = planM - startM;
+  if (!(aufM > 0)) return null;                       // Plan-Hoehe liegt nicht ueber dem Platz
+  const minuten = (aufM * FT_PER_M) / fpm;
+  const sToc = (kt / NM_PER_KM) * (minuten / 60);     // Knoten -> km/h -> km
+  const gesamt = state.route.length;
+  return { sToc, startM, planM, fpm, kt, minuten, ueberZiel: sToc > gesamt };
+}
+
 function sinkProfil(sdRoh, samplesRoh, NRoh) {
   if (!sinkAn() || !state.route) return null;
   const samples = samplesRoh || state.route.samples;
@@ -9454,21 +9491,9 @@ function drawSection(opts = {}) {
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    // Der Pfad selbst, Stueck fuer Stueck - so laesst sich jedes Stueck
-    // einfaerben, wo das Gelaende daruebersteht
-    const SCHRITT = Math.max(0.2, sp.sinkKm / 160);
-    ctx.lineWidth = 2.5;
-    for (let sK = sp.sTod; sK < sp.gesamt; sK += SCHRITT) {
-      const s2 = Math.min(sp.gesamt, sK + SCHRITT);
-      const jj = idxAt((sK + s2) / 2);
-      const gM = sd.terrain[jj];
-      const frei = Number.isFinite(gM) ? pfadFrei(sp, (sK + s2) / 2, gM) : 1;
-      ctx.strokeStyle = frei < 0 ? '#ec4647' : '#00b894';
-      ctx.beginPath();
-      ctx.moveTo(xOf(sK), yOf(sp.pfadM(sK)));
-      ctx.lineTo(xOf(s2), yOf(sp.pfadM(s2)));
-      ctx.stroke();
-    }
+    /* Die grüne Sinklinie zum Ziel ist raus - sie lief quer durchs Diagramm und
+       verdeckte Gelände und Wetter. Den Sinkflugbeginn sagt jetzt das TOD oben am
+       Rand. Die roten X bleiben: sie sind die Warnung, nicht die Linie. */
     // Rotes X dort, wo das Gelaende im Pfad steht - auf der Hoehe des GELAENDES,
     // nicht des Pfades: da ist der Berg.
     for (const st of sp.stoss) {
@@ -9479,17 +9504,6 @@ function drawSection(opts = {}) {
       ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r);
       ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
       ctx.stroke();
-    }
-    // Sinkflugbeginn
-    if (sp.sTod >= vA && sp.sTod <= vA + len) {
-      const x = xOf(sp.sTod);
-      ctx.fillStyle = '#00b894';
-      ctx.beginPath(); ctx.arc(x, yJetzt, 5, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = 'rgba(0,184,148,0.45)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 4]);
-      ctx.beginPath(); ctx.moveTo(x, yJetzt); ctx.lineTo(x, padT + H); ctx.stroke();
-      ctx.setLineDash([]);
     }
     ctx.restore();
     const bisNm = sp.bisTod * NM_PER_KM;
@@ -9504,6 +9518,32 @@ function drawSection(opts = {}) {
     ctx.restore();
     state.sinkInfo = null;
     console.warn('3\u00b0-Sinkflug nicht gezeichnet:', e);
+  }
+
+  /* TOC und TOD als Buchstaben am oberen Rand, mit kurzem Strich nach unten, damit
+     man die Stelle trifft. Gezeichnet innerhalb der Zeichenflaeche (padT + 20):
+     oberhalb von padT laege ein Schnitt, und die Sichtleiste sitzt genau auf padT.
+     Jede Marke nur, wenn sie wirklich im sichtbaren Streckenstueck liegt. */
+  try {
+    const stp = steigProfil(sd, samples, N);
+    const marke = (sKm, text, farbe, unten) => {
+      if (!Number.isFinite(sKm) || sKm < vA || sKm > vA + len) return;
+      const x = xOf(sKm);
+      ctx.save();
+      ctx.strokeStyle = farbe;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(x, padT + 26); ctx.lineTo(x, padT + 40); ctx.stroke();
+      ctx.restore();
+      haloText(ctx, text, x, padT + 20, farbe, '700 12px system-ui, sans-serif');
+      if (unten) haloText(ctx, unten, x, padT + 52, farbe, '10px system-ui, sans-serif');
+    };
+    if (stp && !stp.ueberZiel)
+      marke(stp.sToc, 'TOC', '#ffd166', `${fmtInt(stp.fpm)} ft/min`);
+    if (sp && sp.sichtbar)
+      marke(sp.sTod, 'TOD', sp.stoss.length ? '#ec4647' : '#00b894', `${fmtInt(sp.fpm)} ft/min`);
+  } catch (e) {
+    console.warn('TOC/TOD nicht gezeichnet:', e);
   }
 
   // Wegpunkte mit Strecke und Flugzeit
@@ -12694,8 +12734,17 @@ function fsPlayUpdate() {
   bw.disabled = !wxB || !hasWx();
   const m = state.manifest;
   const sl = document.getElementById('fsTime');
+  /* Der Wetterstrahl gehört in jede Ansicht - das Wetter ändert sich überall.
+     Der Streckenstrahl nur in die 3D-Sicht: in Karte und Querschnitt bewegt sich
+     beim Abfliegen nichts, was man sehen wollte (dieselbe Überlegung wie beim
+     Knopf „Strecke"). */
+  const pos = document.getElementById('fsPos');
   zur.disabled = vor.disabled = sl.disabled = !hasWx() || !m || !m.steps_h;
-  sl.hidden = nur3d;
+  sl.hidden = false;
+  pos.hidden = !nur3d;
+  pos.disabled = !state.route;
+  if (state.route && document.activeElement !== pos)
+    pos.value = String(Math.round((Math.min(view3d.s, state.route.length) / state.route.length) * 1000));
   if (m && m.steps_h) {
     zur.disabled = zur.disabled || state.stepIdx <= firstVisibleStep();
     vor.disabled = vor.disabled || state.stepIdx >= m.steps_h.length - 1;
@@ -12742,6 +12791,16 @@ function setupFsPlay() {
   sl.addEventListener('input', () => {
     if (typeof stopTimePlay === 'function') stopTimePlay();
     setStep(Number(sl.value));
+  });
+  /* Der Streckenstrahl schiebt dieselbe Grösse wie der Regler unter der 3D-Sicht.
+     Läuft das Abspielen, wird es angehalten - sonst zöge es den Griff sofort weiter. */
+  const pos = document.getElementById('fsPos');
+  pos.addEventListener('input', () => {
+    if (!state.route) return;
+    if (view3d.playing && typeof stopFlyPlay === 'function') stopFlyPlay();
+    view3d.s = (Number(pos.value) / 1000) * state.route.length;
+    if (typeof checkRouteAhead === 'function') checkRouteAhead(true);
+    update3d();
   });
   // Eine halbe Sekunde reicht: die Uhr zeigt Minuten
   setInterval(() => { if (document.body.classList.contains('fs-active')) fsPlayUpdate(); }, 500);
