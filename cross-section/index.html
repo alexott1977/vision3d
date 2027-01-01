@@ -179,6 +179,29 @@
     #fsPlay .zlab { opacity: .72; font-weight: 400; }
     .fsview { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; margin: 0 !important; max-width: none !important; border: 0 !important; border-radius: 0 !important; z-index: 9000 !important; background: #070d1c; }
     body.fs-active { overflow: hidden; }
+    /* Direct-To: Magenta wie der aktive Schenkel in der Fliegerei. Der Kasten sitzt oben
+       links auf der Karte, wo keine Bedienknoepfe liegen. */
+    #directBox { position: absolute; z-index: 1100; bottom: 24px; left: 8px; max-width: min(260px, calc(100% - 70px));
+      background: rgba(10,16,32,.90); border: 1px solid #00e5ff; border-radius: 10px;
+      padding: 7px 9px; color: #fff; font-size: 13px; line-height: 1.35;
+      box-shadow: 0 3px 14px rgba(0,0,0,.45); }
+    #directBox[hidden] { display: none; }
+    #directBox .dtkopf { display: flex; align-items: center; gap: 8px; font-weight: 700; color: #7af0ff; }
+    #directBox .dtkopf button { margin-left: auto; border: 1px solid #00e5ff; background: transparent;
+      color: #7af0ff; border-radius: 6px; width: 22px; height: 22px; line-height: 1; cursor: pointer;
+      font-size: 13px; padding: 0; flex: none; }
+    #directBox .dtgross { font-size: 17px; font-weight: 700; }
+    #directBox .dtdreh { color: #ffd166; }
+    #directBox .dtwarn { color: #ffb4b4; }
+    #directBox .dtmsa { color: #a8e6a3; font-weight: 700; }
+    #directBox details { margin-top: 3px; }
+    #directBox summary { font-size: 11px; opacity: .78; cursor: pointer; list-style: none; }
+    #directBox summary::-webkit-details-marker { display: none; }
+    #directBox summary::before { content: 'ⓘ woher '; }
+    #directBox details[open] summary::before { content: 'ⓘ '; }
+    #directBox .dtfuss { font-size: 11px; opacity: .78; margin-top: 3px; }
+    html.light #directBox { background: rgba(255,255,255,.95); color: #13213d; }
+    html.light #directBox .dtkopf { color: #00697d; }
     .chartwrap.fsview .elevinfo { display: none; }
     .chartwrap.fsview #chart { border: 0; border-radius: 0; }
     .v3hud { position: absolute; inset: 0; pointer-events: none; display: none; }
@@ -793,7 +816,7 @@
   <button id="sdSave" type="button" title="Route als SkyDemon-Datei (.flightplan) speichern" hidden><i>💾 </i>Speichern<small>SkyDemon</small></button>
   <input id="sdFile" type="file" aria-label="SkyDemon-Datei wählen" hidden>
 </div>
-<div id="map" role="region" aria-label="Karte"><button id="fsMap" class="fsbtn" type="button" title="Vollbild" aria-label="Vollbild">⛶</button><button id="routeDone" class="routedone wxload" type="button" title="Route festlegen und das Wetter dafür laden" hidden>✓ Route fertig</button><button id="mapLegendBtn" class="legendtab" type="button" aria-expanded="false" aria-controls="mapLegend">Legende ‹</button><div id="mapLegend" class="legend" hidden></div><div id="pickBar" class="netbar pickbar" role="group" aria-label="Angetippten Punkt übernehmen" hidden></div></div>
+<div id="map" role="region" aria-label="Karte"><button id="fsMap" class="fsbtn" type="button" title="Vollbild" aria-label="Vollbild">⛶</button><button id="routeDone" class="routedone wxload" type="button" title="Route festlegen und das Wetter dafür laden" hidden>✓ Route fertig</button><button id="mapLegendBtn" class="legendtab" type="button" aria-expanded="false" aria-controls="mapLegend">Legende ‹</button><div id="mapLegend" class="legend" hidden></div><div id="pickBar" class="netbar pickbar" role="group" aria-label="Angetippten Punkt übernehmen" hidden></div><div id="directBox" role="status" aria-live="polite" hidden></div></div>
 <div id="radarCtl" class="radarctl" hidden>
   <button id="radarPlay" type="button" aria-label="Regenradar abspielen">▶</button>
   <input id="radarSlider" type="range" min="0" max="12" value="12" aria-label="Radar-Zeitpunkt">
@@ -1091,6 +1114,7 @@ const state = {
   tokens: [], route: null,
   layer: 'over', stepIdx: 0, base: 'topo', tiles: null,
   gpsWatch: null, pos: null, gpsInfo: null, planStats: null, eta: null, posCentered: false, pickMarker: null,
+  direct: null, directLayer: null, directMsaCache: null,   // Direct-To im Flug: Ziel, Kartenebene, Mindesthoehe
   sim: { es: null, on: false },   // Simulation (fs2ff-AHRS-Calc): EventSource der lokalen fs2ff-Bruecke
   net: { on: false, scope: localStorage.getItem('querschnitt.wxScope'), boot: true, note: '', loading: false, reached: false, tex: null, dem: false, radar: false, busy: false, no: {} },   // siehe netMissing()
   gaforSegment: [],   // zuletzt eingefügte(r) GAFOR-Streckenabschnitt(e), für Anhängen/Voranstellen
@@ -2631,6 +2655,7 @@ function buildRoute(tokens) {
 // Route komplett leeren (für einen sauberen Neuanfang). update3d/drawSection sind gegen state.route==null abgesichert.
 function clearRoute() {
   localStorage.removeItem('querschnitt.routeFertig');
+  directAus(true);   // ohne Route gibt es kein Direct-To mehr
   setTokens([]);
   localStorage.setItem('querschnitt.route', '');
   state.view = null;
@@ -2784,6 +2809,11 @@ async function runRoute() {
     updateRouteUi();
     renderChips();
     drawRouteOnMap();
+    /* Ein laufendes Direct-To ueber einen Neuladen der Seite retten - im Flug soll es nicht
+       still verschwinden. Es gilt aber nur zu genau DIESER Route: wer eine andere plant,
+       meint nicht mehr dasselbe Ausweichziel, und ein stehengebliebenes waere gefaehrlich. */
+    if (state.direct && state.direct.fuer !== state.route.tokens.join(' ')) directAus(true);
+    if (!state.direct) directLaden(); else directZeichnen();
     drawAirports();   // Flugplätze nahe der neuen Route hervorheben
     drawSection();
     drawGafor();     // GAFOR-Einstufung neu berechnen, sobald das Datenpaket da ist
@@ -6286,6 +6316,168 @@ function showSectionInfo(px, py, clientX, clientY) {
 }
 
 // Kartenklick: nächste Stelle der Strecke suchen und auf dem Querschnitt markieren
+/* ---------- Direct-To ----------
+   Im Flug geradewegs zu einem benannten Ziel. Die geplante Route bleibt unberuehrt und
+   sichtbar - Direct-To ist eine zusaetzliche Linie, kein Ersatz. Alle Kurse sind
+   RECHTWEISEND, wie ueberall sonst in dieser App: eine Missweisung kennt sie nicht.
+   Grundlage ist ausschliesslich das GPS (Kurs ueber Grund, Geschwindigkeit ueber Grund),
+   also kein Steuerkurs und keine Windkorrektur. */
+const DIRECT_FARBE = '#00e5ff';
+const DIRECT_FASSUNG = '#06283d';   // dunkle Fassung, damit Cyan auch auf heller Karte traegt
+const DIRECT_ERREICHT_NM = 0.5;   // darunter gilt das Ziel als erreicht
+const DIRECT_MIN_KT = 5;          // darunter ist die GPS-Fahrt zu verrauscht fuer eine Restzeit
+
+function directDaten() {
+  const d = state.direct, p = state.pos;
+  if (!d || !p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return null;
+  const km = haversineKm(p.lat, p.lon, d.lat, d.lon);
+  const nm = km * NM_PER_KM;
+  const kurs = bearingDeg(p.lat, p.lon, d.lat, d.lon);
+  const gsKt = Number.isFinite(p.speed) && p.speed > 0 ? p.speed * KT_PER_MS : null;
+  const schnell = gsKt !== null && gsKt >= DIRECT_MIN_KT;
+  const eteMin = schnell ? (nm / gsKt) * 60 : null;
+  // Kurs ueber Grund nur, wenn wirklich Fahrt da ist - im Stand dreht die GPS-Richtung wild
+  const track = (Number.isFinite(p.heading) && schnell) ? p.heading : null;
+  // + bedeutet nach rechts drehen, - nach links
+  const dreh = track === null ? null : (((kurs - track + 540) % 360) - 180);
+  return { km, nm, kurs, gsKt, eteMin,
+           etaMs: eteMin === null ? null : Date.now() + eteMin * 60000,
+           track, dreh, erreicht: nm <= DIRECT_ERREICHT_NM };
+}
+
+const utcHm = (ms) => new Date(ms).toISOString().slice(11, 16);
+
+/* Mindesthoehe fuer die Direktstrecke. msaAbschnitt ist dieselbe, gegen Handrechnung
+   geprueufte Funktion wie in der Abschnittstabelle: hoechster Punkt im Korridor (5 NM
+   seitlich) plus 1000 ft, im Gebirge ab 5000 ft plus 2000 ft.
+   Die Rechnung tastet das Gelaende ab und ist zu teuer fuer jeden GPS-Fix im Sekundentakt.
+   Deshalb nur neu rechnen, wenn sich das Ziel geaendert hat oder das Flugzeug mehr als
+   einen Kilometer weiter ist - in der Zwischenzeit steht der letzte Wert, was passt: der
+   hoechste Punkt voraus aendert sich auf einem Kilometer nicht sprunghaft. */
+const DIRECT_MSA_NEU_KM = 1;
+function directMsa() {
+  const d = state.direct, p = state.pos;
+  if (!d || !p || typeof msaAbschnitt !== 'function') return null;
+  const c = state.directMsaCache;
+  if (c && c.tok === d.tok
+      && haversineKm(c.lat, c.lon, p.lat, p.lon) < DIRECT_MSA_NEU_KM) return c.wert;
+  let wert = null;
+  try { wert = msaAbschnitt({ lat: p.lat, lon: p.lon }, { lat: d.lat, lon: d.lon }); }
+  catch (e) { wert = null; }
+  state.directMsaCache = { tok: d.tok, lat: p.lat, lon: p.lon, wert };
+  return wert;
+}
+const kursTxt = (g) => String(Math.round(g) % 360).padStart(3, '0');
+
+const DIRECT_KEY = 'querschnitt.direct';
+function directSpeichern() {
+  try {
+    if (!state.direct || !state.route) { localStorage.removeItem(DIRECT_KEY); return; }
+    localStorage.setItem(DIRECT_KEY, JSON.stringify({
+      tok: state.direct.tok, name: state.direct.name,
+      lat: state.direct.lat, lon: state.direct.lon, fuer: state.route.tokens.join(' ') }));
+  } catch (e) { /* voller oder gesperrter Speicher: Direct-To laeuft trotzdem weiter */ }
+}
+function directLaden() {
+  try {
+    const roh = localStorage.getItem(DIRECT_KEY);
+    if (!roh || !state.route) return;
+    /* Nur im Flugfall zurueckholen. Ist die Route nicht gesperrt, wird geplant und nicht
+       geflogen - ein stehengebliebenes Direct-To waere dort nur irrefuehrend. */
+    if (!routeLocked()) return;
+    const d = JSON.parse(roh);
+    if (!d || d.fuer !== state.route.tokens.join(' ')
+        || !Number.isFinite(d.lat) || !Number.isFinite(d.lon)) { localStorage.removeItem(DIRECT_KEY); return; }
+    state.direct = { tok: d.tok, name: d.name, lat: d.lat, lon: d.lon, seit: Date.now(), fuer: d.fuer };
+    directZeichnen();
+  } catch (e) { /* kaputter Eintrag: lieber kein Direct-To als ein falsches */ }
+}
+
+function directSetzen(tok) {
+  const ll = latLonOfToken(tok);
+  if (!ll) { setStatus('Zu diesem Punkt fehlen die Koordinaten.', true); return; }
+  state.direct = { tok, name: tokenName(tok), lat: ll.lat, lon: ll.lon, seit: Date.now(),
+                   fuer: state.route ? state.route.tokens.join(' ') : '' };
+  hidePick();
+  directSpeichern();
+  directZeichnen();
+  setStatus(`Direct To ${state.direct.name}. Die geplante Route bleibt stehen; „✕“ im Kasten beendet es.`);
+}
+
+function directAus(still) {
+  if (!state.direct) return;
+  const name = state.direct.name;
+  state.direct = null;
+  state.directMsaCache = null;
+  directSpeichern();
+  directZeichnen();
+  if (!still) setStatus(`Direct To ${name} beendet. Es gilt wieder die geplante Route.`);
+}
+
+/* Zeichnet Linie und Kasten neu. Laeuft bei jedem GPS-Fix, muss also billig bleiben. */
+function directZeichnen() {
+  const box = document.getElementById('directBox');
+  if (state.directLayer) state.directLayer.clearLayers();
+  if (!state.direct) { if (box) box.hidden = true; return; }
+  const d = state.direct, dd = directDaten();
+
+  if (state.map && state.directLayer) {
+    // Das Ziel selbst markieren - auch ohne GPS-Position ist dann zu sehen, wohin es geht
+    L.circleMarker([d.lat, d.lon], { renderer: state.canvasRenderer, radius: 9, weight: 3,
+      color: DIRECT_FARBE, fillColor: DIRECT_FARBE, fillOpacity: 0.30, interactive: false }).addTo(state.directLayer);
+    if (state.pos) {
+      const weg = [[state.pos.lat, state.pos.lon], [d.lat, d.lon]];
+      L.polyline(weg, { color: DIRECT_FASSUNG, weight: 8, opacity: 0.55, interactive: false }).addTo(state.directLayer);
+      L.polyline(weg, { color: DIRECT_FARBE, weight: 4, opacity: 1, dashArray: '12 7', interactive: false }).addTo(state.directLayer);
+    }
+  }
+
+  if (!box) return;
+  box.hidden = false;
+  /* Ueber der Nennung von OpenStreetMap und OpenTopoMap bleiben: die steht dort aus
+     Lizenzgruenden und muss lesbar sein. Ihre Hoehe haengt von der Schirmbreite ab
+     (auf dem Telefon bricht sie auf zwei Zeilen um), deshalb gemessen statt geraten. */
+  const att = state.map && el.mapEl ? el.mapEl.querySelector('.leaflet-control-attribution') : null;
+  const attH = att ? Math.ceil(att.getBoundingClientRect().height) : 0;
+  box.style.bottom = `${Math.max(8, attH + 6)}px`;
+  const kopf = `<div class="dtkopf"><span>➤ Direct ${escHtml(d.name)}</span>`
+    + `<button type="button" id="directOff" title="Direct-To beenden" aria-label="Direct-To beenden">✕</button></div>`;
+  if (!dd) {
+    box.innerHTML = kopf + `<div class="dtwarn">Noch keine GPS-Position.</div>`
+      + `<div class="dtfuss">Kurs und Restzeit kommen aus dem GPS.</div>`;
+  } else if (dd.erreicht) {
+    box.innerHTML = kopf + `<div class="dtgross">Ziel erreicht</div>`
+      + `<div>weniger als ${fmtNum(DIRECT_ERREICHT_NM, 1)} NM</div>`
+      + `<div class="dtfuss">„✕“ beendet Direct-To.</div>`;
+  } else {
+    const zeit = dd.eteMin === null
+      ? `<span class="dtwarn">Restzeit erst ab ${DIRECT_MIN_KT} kt über Grund</span>`
+      : `noch ${dd.eteMin < 60 ? `${Math.round(dd.eteMin)} min` : hm(dd.eteMin / 60)} · an ${utcHm(dd.etaMs)} UTC`;
+    const dreh = dd.dreh === null ? ''
+      : `<div class="dtdreh">${Math.abs(dd.dreh) < 3 ? '▲ auf Kurs'
+          : `${dd.dreh > 0 ? '↱' : '↰'} ${Math.round(Math.abs(dd.dreh))}° ${dd.dreh > 0 ? 'rechts' : 'links'}`}</div>`;
+    const m = directMsa();
+    /* Die Mindesthoehe ist beim Abweichen von der Route das Entscheidende: die geplante
+       Route war auf Hindernisse hin geprueft, die neue Gerade nicht. */
+    const msaTxt = !m || !Number.isFinite(m.ft) ? ''
+      : `<div class="dtmsa">Mind. ${fmtInt(m.ft)} ft${m.luecken ? ' ?' : ''}${m.ausHindernis ? ' ⚑' : ''}</div>`;
+    box.innerHTML = kopf
+      + `<div class="dtgross">${kursTxt(dd.kurs)}° · ${fmtNum(dd.nm, 1)} NM</div>`
+      + `<div>${zeit}</div>` + dreh + msaTxt
+      + `<details><summary>&nbsp;</summary><div class="dtfuss">`
+      + `Kurs rechtweisend, Großkreis · aus GPS-Kurs und -Fahrt über Grund${dd.gsKt !== null ? ` (${Math.round(dd.gsKt)} kt)` : ''} · kein Steuerkurs, keine Windkorrektur`
+      + (m && Number.isFinite(m.ft)
+          ? `<br>Mindesthöhe: höchster Punkt 5 NM seitlich (${escHtml(m.hWas || 'Gelände')}) + ${fmtInt(m.zuschlag)} ft`
+            + `${m.luecken ? ` · ? = ${fmtInt(m.luecken)} von ${fmtInt(m.proben)} Proben ohne Geländedaten` : ''}`
+            + `${m.ausHindernis ? ' · ⚑ ein Hindernis ist höher als das Gelände' : ''}`
+            + ` · Planungshilfe, kein amtliches Minimum`
+          : '<br>Mindesthöhe: keine Geländedaten für diese Strecke')
+      + `</div></details>`;
+  }
+  const off = document.getElementById('directOff');
+  if (off) off.addEventListener('click', () => directAus());
+}
+
 function markCrossSection(lat, lon) {
   if (!state.route) return;
   const sm = state.route.samples;
@@ -8237,7 +8429,13 @@ function update3d(opts = {}) {
   if (far) ensureDem();
   if (far !== v.far) { v.far = far; checkNet(); }
   const offTxt = offKm > 1 ? ` · ${fmtNum(offKm * NM_PER_KM)} NM neben Route` : '';
-  document.getElementById('flyInfo').textContent = `${fmtNum(s * NM_PER_KM)} NM · ${altTxt}${showAgl ? ` · ${fmtInt(aglFt)} ft über Gelände` : ''}${offTxt}${useGps ? (flying ? ' · Flugmodus' : ' · GPS') : ''}`;
+  /* Laeuft Direct-To, steht es vorne: im Flug ist das die gueltige Richtung, nicht die Route. */
+  const dd = state.direct ? directDaten() : null;
+  const dTxt = !dd ? ''
+    : `➤ ${state.direct.name} ${kursTxt(dd.kurs)}° · ${fmtNum(dd.nm, 1)} NM`
+      + (dd.erreicht ? ' · erreicht' : (dd.eteMin === null ? '' : ` · noch ${dd.eteMin < 60 ? `${Math.round(dd.eteMin)} min` : hm(dd.eteMin / 60)}`))
+      + '  |  ';
+  document.getElementById('flyInfo').textContent = `${dTxt}${fmtNum(s * NM_PER_KM)} NM · ${altTxt}${showAgl ? ` · ${fmtInt(aglFt)} ft über Gelände` : ''}${offTxt}${useGps ? (flying ? ' · Flugmodus' : ' · GPS') : ''}`;
 }
 
 // Höhenprofil: Gelände entlang der Strecke (Zeitstufe), Plan-Höhe, rot wo das Gelände darüber liegt, und die Position
@@ -11203,7 +11401,8 @@ function initMap() {
   state.pointRenderer = L.svg({ pane: 'points', padding: 0.3 });
   state.airLayer = L.layerGroup().addTo(state.map);
   state.routeLayer = L.layerGroup().addTo(state.map);
-  state.gpsLayer = L.layerGroup().addTo(state.map);
+  state.directLayer = L.layerGroup().addTo(state.map);   // Direct-To ueber der Route
+  state.gpsLayer = L.layerGroup().addTo(state.map);     // das Flugzeug bleibt obenauf
   state.map.on('zoomend', drawAirports);
   state.map.on('moveend', drawAirports);   // der Ausschnitt entscheidet mit, was gezeichnet wird
   state.map.on('zoomend', drawMeldePkte);
@@ -11802,17 +12001,28 @@ function pickTrotzSperre(tok) {
   if (!ll) return;
   const pt = parseToken(tok).kind === 'pt', ap = state.airports.get(tok);
   const name = !pt ? `${tok}${ap && ap.name ? ` · ${ap.name}` : ''}` : ptNames[tok] || 'Neuer Wegpunkt';
-  showPick(`${name} – Route ist gesperrt`, [ll.lat, ll.lon],
-    L.circleMarker([ll.lat, ll.lon], { renderer: state.pointRenderer, radius: 13, weight: 4,
-      color: '#e040fb', fillColor: '#fff', fillOpacity: 0.35, interactive: false }),
-    [{ label: 'Entsperren und einfügen', hint: 'Route bleibt erhalten', primary: true,
+  /* Mit laufendem GPS ist die gesperrte Route der Flugfall: dann ist Direct-To die
+     wahrscheinlichere Absicht und steht vorne. Ohne GPS gaebe es weder Kurs noch Restzeit,
+     deshalb erscheint der Knopf dort gar nicht erst. */
+  const imFlug = state.gpsWatch !== null;
+  const knoepfe = [];
+  if (imFlug) {
+    knoepfe.push({ label: `➤ Direct To`, hint: 'Kurs und Restzeit ab hier', primary: true,
+                   run: () => directSetzen(tok) });
+  }
+  knoepfe.push(
+    { label: 'Entsperren und einfügen', hint: 'Route bleibt erhalten', primary: !imFlug,
        run: () => {
          localStorage.removeItem('querschnitt.routeFertig');
          updateRouteUi(); renderChips();
          state.noFit = true; drawRouteOnMap(); state.noFit = false;
          hidePick(); pickPoint(tok);
        } },
-     { label: 'Gesperrt lassen', hint: 'nichts ändern', run: () => hidePick() }]);
+    { label: 'Gesperrt lassen', hint: 'nichts ändern', run: () => hidePick() });
+  showPick(`${name} – Route ist gesperrt`, [ll.lat, ll.lon],
+    L.circleMarker([ll.lat, ll.lon], { renderer: state.pointRenderer, radius: 13, weight: 4,
+      color: '#e040fb', fillColor: '#fff', fillOpacity: 0.35, interactive: false }),
+    knoepfe);
 }
 function pickPoint(tok) {
   if (routeLocked()) { pickTrotzSperre(tok); return; }
@@ -12474,6 +12684,7 @@ function onFix(pos) {
   // Ein neuer GPS-Fix übernimmt die Position wieder
   if (view3d.posOverride) view3d.posOverride = false;
   drawGpsOnMap();
+  if (state.direct) directZeichnen();   // Kurs, Entfernung und Restzeit haengen am Fix
   // Karte/Straßen fürs Gelände dem Flugzeug nachführen (30 km Umkreis); applyTerrainTexture prüft
   // selbst den Schlüssel und tut nichts, solange die Position den schon geladenen Ausschnitt nicht verlässt.
   if (view3d.terrainTexOn && view3d.terrainMesh) applyTerrainTexture();
