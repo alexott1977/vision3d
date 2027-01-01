@@ -13856,11 +13856,14 @@ function showSimHelp() {
     <p><small>Kein amtliches Briefing und kein Ersatz f\u00fcr Bordinstrumente.</small></p>
     <div class="askbtns">
       <button type="button" class="primary" data-a="ok">Verstanden</button>
+      <button type="button" data-a="hb">\ud83d\udcd6 Im Handbuch</button>
       <button type="button" data-a="nie">Nicht mehr zeigen</button>
     </div>`;
   d.addEventListener('click', (e) => {
     const a = e.target && e.target.dataset ? e.target.dataset.a : null;
     if (a === 'nie') localStorage.setItem('querschnitt.simHelpAus', '1');
+    // Dasselbe ausfuehrlicher und zum Nachschlagen, wenn das Fenster zu ist.
+    if (a === 'hb') { d.close(); window.handbuchOeffnen('#simulator'); return; }
     if (a) d.close();
   });
   d.addEventListener('close', () => d.remove());
@@ -15121,16 +15124,21 @@ function init() {
   const helpOv = document.getElementById('helpOverlay');
   const showHelp = (show) => { helpOv.hidden = !show; };
   document.getElementById('helpBtn').addEventListener('click', () => showHelp(true));
-  document.getElementById('handbuchBtn').addEventListener('click', () => {
-    /* Eingebettet in die Hauptseite: die hat die Ueberlagerung schon, und ein eigenes
-       Fenster im iframe waere im Flug nur im Weg. Allein aufgerufen: eigener Reiter. */
+  /* Ein Weg fuer beide: der Handbuch-Knopf oben und der Verweis im Sim-Fenster.
+     Eingebettet oeffnet die Hauptseite ihre Ueberlagerung, allein ein eigener Reiter. */
+  window.handbuchOeffnen = (marke) => {
+    marke = typeof marke === 'string' && marke.charAt(0) === '#' ? marke : '';
     try {
       if (window.parent !== window && typeof window.parent.oeffneHandbuch === 'function') {
-        window.parent.oeffneHandbuch();
+        window.parent.oeffneHandbuch(marke);
         return;
       }
     } catch (e) { /* andere Herkunft - dann eben ein eigener Reiter */ }
-    window.open('../handbuch/index.html', '_blank', 'noopener');
+    window.open('../handbuch/index.html' + marke, '_blank', 'noopener');
+  };
+
+  document.getElementById('handbuchBtn').addEventListener('click', () => {
+    window.handbuchOeffnen();
   });
   document.getElementById('helpClose').addEventListener('click', () => showHelp(false));
   helpOv.addEventListener('click', (e) => { if (e.target === helpOv) showHelp(false); });

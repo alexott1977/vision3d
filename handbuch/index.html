@@ -68,6 +68,7 @@
     <li><a href="#wetter">Wetter laden und das Gebiet wählen</a></li>
     <li><a href="#imflug">Im Flug: GPS, Direct To, Vollbild</a></li>
     <li><a href="#gelaende">Gelände, Karte und Luftbild</a></li>
+    <li><a href="#simulator">Den Simulator koppeln: MSFS 2024 aufs Gerät</a></li>
     <li><a href="#quellen">Woher die Daten kommen</a></li>
     <li><a href="#grenzen">Was die App nicht kann</a></li>
   </ol>
@@ -211,7 +212,115 @@ Gelände kannst du in der 3D-Sicht etwas legen:</p>
 Länge der Strecke: je länger die Strecke, desto gröber das Bild – nicht an der Bildquelle.
 Bei einer kurzen Strecke sind es rund 13 m je Bildpunkt, bei einer sehr langen rund 100 m.</p>
 
-<h2 id="quellen">8. Woher die Daten kommen</h2>
+
+<h2 id="simulator">8. Den Simulator koppeln: MSFS 2024 aufs Gerät</h2>
+<p>Die App kann statt des echten GPS die Position und Fluglage aus dem Microsoft Flight
+Simulator 2024 anzeigen – damit läuft die Synthetic Vision im Wohnzimmer genauso wie im
+Flugzeug. <b>„GPS an" und Simulation schließen sich gegenseitig aus.</b></p>
+
+<h3>Warum es eine Brücke braucht</h3>
+<p>Ein Browser kann keine UDP-Pakete empfangen. Der Simulator verschickt die Daten aber
+genau so: per UDP-Rundruf auf <b>Port 49002</b>, im X-Plane-Textformat (<code>XGPS…</code>
+und <code>XATT…</code>). Dazwischen steht deshalb immer die <b>Brücke</b> – ein kleines
+Programm, das auf 49002 zuhört und die Werte auf <b>Port 49003</b> als Datenstrom
+ausliefert, den die Seite lesen kann. Die Brücke ist in keinem der drei Wege wegzulassen.</p>
+
+<div class="warnung">
+  <b>Die häufigste Ursache, wenn gar nichts ankommt.</b> Eine über <b>https</b> geladene
+  Seite – also alles von github.io – darf keine <b>http</b>-Verbindung ins Netz aufbauen.
+  Der Browser sperrt das <b>ohne jede Meldung</b>: die Brücke zählt Pakete, die App bleibt
+  still. Nur „localhost" ist ausgenommen. Darum muss die Seite in den Varianten A und C
+  über die Brücke geöffnet werden, also <code>http://&lt;Brücken-Rechner&gt;:49003</code> –
+  mit <code>http://</code> davor und <b>ohne</b> <code>/events</code> am Ende.
+  Beim Anhaken von Simulation sagt dir die App selbst, ob die Seite richtig geöffnet ist.
+</div>
+
+<h3>Drei Wege – welcher passt?</h3>
+<table>
+  <tr><th>Weg</th><th>Quelle der Lage</th><th>Wo läuft die Brücke</th><th>Gerät</th></tr>
+  <tr><td><b>A</b></td><td>fs2ff</td><td>auf dem Anzeigegerät (Brücken-App)</td><td>nur Android</td></tr>
+  <tr><td><b>B</b></td><td>FS2EFB</td><td>auf dem Anzeigegerät (Brücken-App)</td><td>nur Android</td></tr>
+  <tr><td><b>C</b></td><td>fs2ff oder FS2EFB</td><td>auf dem Simulator-Rechner</td><td>auch iPhone und iPad</td></tr>
+</table>
+<p>Alle drei enden hier im selben Haken. Unterschiedlich sind nur die Quelle der Lagewerte
+und der Ort der Brücke.</p>
+
+<h3>Weg A – fs2ff, Brücke auf dem Gerät</h3>
+<ol>
+  <li>Auf dem Simulator-Rechner <b>fs2ff 1.8.6</b> starten, am besten die
+    <b>Instrument-Fassung</b>. Sie liest den künstlichen Horizont statt der Fluglage und
+    lieferte am 28.12.2026 im Flug als einzige brauchbare Werte für Längs- und
+    Querneigung; die gewohnte Quelle liefert in MSFS 2024 Unsinn. <b>Fassungen vor 1.8.6
+    bleiben mitten im Flug stehen.</b></li>
+  <li>Regler <b>ATTITUDE FREQ</b> ganz nach rechts.</li>
+  <li>Bei <b>DEVICE IP</b> die <b>Rundruf-Adresse</b> des Netzes eintragen, etwa
+    <code>192.168.178.255</code> – <b>nicht</b> die Adresse eines einzelnen Geräts, sonst
+    bekommt die Brücke nichts ab.</li>
+  <li>Auf dem Android-Gerät die <b>Brücken-App</b> starten. Sie hört auf UDP 49002 und
+    liefert die Seite auf 49003 aus.</li>
+  <li>In der App <b>Simulation (fs2ff-AHRS-Calc)</b> anhaken.</li>
+</ol>
+
+<h3>Weg B – FS2EFB, Brücke auf dem Gerät</h3>
+<ol>
+  <li>Einmalig <b>FS2EFB</b> in den <b>Community-Ordner</b> entpacken und den Simulator
+    neu starten. Im Flug sitzt es oben in der <b>Menüleiste</b> von MSFS 2024.</li>
+  <li>Beim <b>FS-Server</b> die IP-Adresse <b>des Rechners, auf dem MSFS 2024 läuft</b>,
+    mit dem Port des Servers – nicht die Adresse des Handys. Der FS-Port muss mit dem im
+    Simulator eingestellten übereinstimmen.</li>
+  <li>Den <b>NMEA-Server</b> auf die Rundruf-Adresse setzen, etwa
+    <code>192.168.178.255</code>, mit <b>Port 49002</b>.</li>
+  <li>Angehakt sein müssen <b>XGPS</b>, <b>XATT</b> und <b>XTRAFFIC GND</b>. Dann
+    <b>Sync IP</b> und starten.</li>
+  <li>In der App <b>Simulation (fs2ff – AHRS Sim)</b> anhaken.</li>
+</ol>
+<p><b>Zwei Fallen.</b> Die Weboberfläche von FS2EFB darf <b>nicht</b> auf Port 49003
+liegen – den belegt die Brücke; nimm etwa <b>49006</b>. Und: Der FS2EFB-Server sendet
+erst, wenn sein eigener Client auf einem Gerät läuft. Vorher meldet die Brücke
+<code>0.0 Lage/s</code>, obwohl alles richtig eingestellt ist.</p>
+<p class="merke">Erfahrungswert: Mit FS2EFB läuft der künstliche Horizont deutlich
+schneller und richtiger mit, weil die Lagewerte brauchbar ankommen und nichts nachgerechnet
+werden muss. Die Senderate steht im FS2EFB-Client (5 oder 10 Hz).</p>
+
+<h3>Weg C – Brücke auf dem PC, auch für iPhone und iPad</h3>
+<ol>
+  <li>Auf dem Simulator-Rechner das Paket der <b>PC-Brücke</b> entpacken. Die Fassung mit
+    mitgelieferter Laufzeit braucht kein installiertes Python.</li>
+  <li>Einmalig <b>Firewall freigeben.bat</b> als Administrator ausführen, dann
+    <b>Bruecke starten.bat</b> doppelklicken.</li>
+  <li>Auf dem Gerät im Browser die Adresse öffnen, die im Brückenfenster steht – etwa
+    <code>http://192.168.178.34:49003/</code>. Dort <b>Simulation</b> anhaken.</li>
+  <li>Als Quelle dient wahlweise fs2ff oder FS2EFB, eingestellt wie in Weg A oder B.</li>
+</ol>
+<p><b>Nur im eigenen Netz.</b> Stuft Windows das Netz als öffentlich ein, läuft die Brücke
+absichtlich nur auf dem PC selbst – im Hotel- oder Flughafen-WLAN soll sie nicht ins Netz
+gehen. Läuft alles, zeigt das Brückenfenster alle zehn Sekunden eine Zeile mit
+<code>Lage/s</code>; steht dort <code>0.0</code>, kommt nichts an.</p>
+
+<h3>Welcher der beiden Haken?</h3>
+<table>
+  <tr><th></th><th>Simulation (fs2ff – AHRS Sim)</th><th>Simulation (fs2ff-AHRS-Calc)</th></tr>
+  <tr><td><b>Lage</b></td><td>kommt unverändert aus dem Simulator</td><td>gerechnet aus Bahn, Fahrt und Drehrate</td></tr>
+  <tr><td><b>Anstellwinkel</b></td><td>ja – die echte Lage</td><td>nein – die Richtung des Flugwegs</td></tr>
+  <tr><td><b>Bei krummen Werten</b></td><td>der Unsinn steht im Bild</td><td>wird erkannt und ersetzt</td></tr>
+  <tr><td><b>Reaktion</b></td><td>sofort</td><td>träger, weil erst geprüft wird</td></tr>
+  <tr><td><b>Gedacht für</b></td><td>FS2EFB, fs2ff-Instrument</td><td>fs2ff mit der gewohnten Lagequelle</td></tr>
+</table>
+<p>Welcher mit deinem Simulator besser läuft, zeigt nur der eigene Versuch.</p>
+
+<h3>Die Ports auf einen Blick</h3>
+<ul>
+  <li><b>UDP 49002</b> – darauf hört die Brücke; dorthin senden fs2ff und der NMEA-Server
+    von FS2EFB. Eingehend offen sein muss er auf dem Gerät, auf dem die Brücke läuft.</li>
+  <li><b>TCP 49003</b> – darauf liefert die Brücke aus (<code>/events</code> für den
+    Datenstrom). Nichts anderes darf darauf liegen.</li>
+  <li><b>49006</b> – Vorschlag für die Weboberfläche von FS2EFB, damit sie 49003 frei lässt.</li>
+</ul>
+<p class="merke">Die Programme und Fassungen sind im Fenster verlinkt, das beim Anhaken von
+Simulation aufgeht – dort steht auch, welche Fassung wofür gedacht ist. fs2ff ist
+gemeinfrei (Unlicense); FS2EFB von TouchingCloud wird nur verlinkt, nicht mitgeliefert.</p>
+
+<h2 id="quellen">9. Woher die Daten kommen</h2>
 <table>
   <tr><th>Was</th><th>Quelle</th></tr>
   <tr><td>Wetter</td><td>Deutscher Wetterdienst, ICON-D2 und ICON-EU (Open Data)</td></tr>
@@ -226,7 +335,7 @@ Bei einer kurzen Strecke sind es rund 13 m je Bildpunkt, bei einer sehr langen r
 </table>
 <p>Die vollständige Liste mit allen Lizenzhinweisen steht im Reiter <b>Impressum</b>.</p>
 
-<h2 id="grenzen">9. Was die App nicht kann</h2>
+<h2 id="grenzen">10. Was die App nicht kann</h2>
 <ul>
   <li><b>Kein amtliches Briefing.</b> Kein Ersatz für DWD Flugwetter, GAFOR, SIGWX,
     SIGMET/AIRMET, METAR/TAF, NOTAM und die AIP VFR.</li>
