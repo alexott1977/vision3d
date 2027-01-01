@@ -796,6 +796,7 @@
     <label>Höhe <input id="alt" type="number" min="0" max="25000" step="500" value="7500" inputmode="numeric" aria-label="Plan-Höhe in Fuß"> ft</label>
     <label>TAS <input id="tas" type="number" min="30" max="250" step="5" value="120" inputmode="numeric" aria-label="Wahre Eigengeschwindigkeit in Knoten"> kt</label>
     <label>Steigen <input id="steigFpm" type="number" min="0" max="3000" step="50" value="500" inputmode="numeric" aria-label="Steigrate in Fuß pro Minute, für den Steigflugende-Punkt TOC"> ft/min</label>
+    <label title="Anlassen, Standlauf und Rollen. Das steht in keinem der Datensätze – trage ein, was dein Platz braucht.">Rollen <input id="rollL" type="number" min="0" max="60" step="0.5" value="2" inputmode="decimal" aria-label="Treibstoff für Anlassen, Standlauf und Rollen in Litern"> L</label>
     <button id="suggest" type="button" title="Sucht eine Höhe mit wenig Wolken, gutem Wind und Abstand zum Gelände">Vorschlag</button>
   </div>
   <div id="suggestOut" class="suggest" hidden></div>
@@ -2873,6 +2874,213 @@ function bearingDeg(lat1, lon1, lat2, lon2) {
   const x = Math.cos(r(lat1)) * Math.sin(r(lat2)) - Math.sin(r(lat1)) * Math.cos(r(lat2)) * Math.cos(r(lon2 - lon1));
   return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
 }
+/* ---------- Wind an der Zielbahn ----------
+   Das Modell liefert U (nach Osten) und V (nach Norden) in m/s auf dem
+   Hoehengitter. Genommen wird die Reihe rund 150 m ueber der Platzhoehe - tiefer
+   steckt das Gitter im Gelaende.
+
+   Das ist ausdruecklich NICHT der Bodenwind, den ein METAR meldet. Reibung dreht
+   den Wind in den untersten hundert Metern ueber Land typisch 10 bis 30 Grad nach
+   links und bremst ihn spuerbar ab. Die Zahl taugt zur Vorplanung - welche Bahn,
+   mit welcher Seitenkomponente zu rechnen ist - und nicht als Landewert. Vor dem
+   Anflug gilt ATIS, AFIS oder der Windsack. */
+function zielWind(sd) {
+  if (!state.route || !sd || !sd.terrain) return null;
+  const hg = getHg(sd);
+  if (!hg || !hg.U || !hg.V) return null;
+  const N = sd.N, j = N - 1;                       // letzter Stuetzpunkt = Ziel
+  const achse = sinkBahnAchse();
+  const platzM = achse && Number.isFinite(achse.elevM) ? achse.elevM : sd.terrain[j];
+  if (!Number.isFinite(platzM)) return null;
+  const i = clamp(Math.round((platzM + 150) / ALT_STEP_M), 0, ROWS - 1);
+  const k = i * N + j, U = hg.U[k], V = hg.V[k];
+  if (!Number.isFinite(U) || !Number.isFinite(V)) return null;
+  const kt = Math.hypot(U, V) * KT_PER_MS;
+  // Meteorologische Richtung: woher der Wind weht. U und V zeigen, wohin er weht.
+  const dir = kt < 0.5 ? NaN : (Math.atan2(-U, -V) * 180 / Math.PI + 360) % 360;
+  return { U, V, kt, dir, platzM, messM: i * ALT_STEP_M, code: zielCode(), achse };
+}
+
+/* Laengs- und Querkomponente zu einer Landerichtung. Die Bahnachse zeigt nach
+   (sin k, cos k) in (Ost, Nord); rechts davon liegt (cos k, -sin k). Weht der Wind
+   nach rechts, kommt er von links. */
+function windZurBahn(w, richtGrad) {
+  const r = toRad(richtGrad);
+  const laengs = w.U * Math.sin(r) + w.V * Math.cos(r);     // positiv = Rueckenwind
+  const quer = w.U * Math.cos(r) - w.V * Math.sin(r);       // positiv = von links
+  return { gegen: -laengs * KT_PER_MS, quer: Math.abs(quer) * KT_PER_MS,
+           vonLinks: quer > 0 };
+}
+
+/* Alle Bahnenden des Zielplatzes, nach Gegenwind sortiert. Der Bahnkurs aus den
+   Daten ist rechtweisend; die Kennung ist missweisend - wo nur sie vorliegt, ist
+   der Kurs auf 10 Grad gerundet und in Mitteleuropa rund 3 Grad daneben. */
+function bahnenMitWind(w) {
+  if (!w || !w.code) return [];
+  const out = [];
+  for (const b of bahnenVonPlatz(w.code)) {
+    for (const richt of [b.kurs, (b.kurs + 180) % 360]) {
+      const c = windZurBahn(w, richt);
+      out.push({ b, richt, ...c,
+                 name: b.kennung ? kennungFuer(b.kennung, richt, b.kurs) : `${fmtInt(richt)}\u00b0` });
+    }
+  }
+  out.sort((x, y) => y.gegen - x.gegen);
+  return out;
+}
+
+/* Aus "16/34" die Haelfte, die zu dieser Richtung gehoert. */
+function kennungFuer(kennung, richt, kurs) {
+  const teile = String(kennung).split('/');
+  if (teile.length !== 2) return String(kennung);
+  return Math.abs(winkelAb(richt, kurs)) < 90 ? teile[0] : teile[1];
+}
+
+/* ---------- Treibstoff ueber die Route ----------
+   Bisher stand hier reiner Reiseflug. Das ist zu guenstig: der Steigflug braucht
+   deutlich mehr pro Stunde, und Gegenwind verlaengert die Reisezeit.
+
+   Gerechnet wird in vier Abschnitten. Die Steigzeit kommt aus der Handbuchtabelle,
+   wo es eine gibt - sie ist windunabhaengig, denn Steigen kostet Zeit, nicht
+   Strecke. Die Reisezeit rechnet mit der Bodengeschwindigkeit aus dem Modellwind.
+   Der Sinkflug wird mit dem Reiseverbrauch angesetzt, obwohl er weniger braucht:
+   das liegt auf der sicheren Seite.
+
+   Was hier NICHT drinsteckt: Warteschleifen, Umwege um Wetter, ein Ausweichflug
+   zum zweiten Platz. Die Zahl ist eine Planungsgroesse, keine Freigabe zum
+   Start mit knappem Tank. */
+function acDaten() {
+  try {
+    const r = JSON.parse(localStorage.getItem('vision3d.acSteig') || 'null');
+    return r && typeof r === 'object' ? r : null;
+  } catch (e) { return null; }
+}
+
+function steigZeitStd(ac, vonFt, bisFt, fpm) {
+  if (ac && Array.isArray(ac.tab) && ac.tab.length) {
+    const r = ac.tab.filter((x) => Number.isFinite(x.ft) && Number.isFinite(x.min))
+                    .sort((a, b) => a.ft - b.ft);
+    const minBei = (ft) => {
+      if (ft <= 0) return 0;
+      if (ft <= r[0].ft) return (ft / r[0].ft) * r[0].min;
+      for (let i = 0; i < r.length - 1; i++) {
+        if (ft <= r[i + 1].ft) {
+          const f = (ft - r[i].ft) / (r[i + 1].ft - r[i].ft);
+          return r[i].min + f * (r[i + 1].min - r[i].min);
+        }
+      }
+      return null;
+    };
+    const a = minBei(vonFt), b = minBei(bisFt);
+    if (a !== null && b !== null && b > a) return { std: (b - a) / 60, quelle: 'Handbuch' };
+  }
+  if (!(fpm > 0) || !(bisFt > vonFt)) return null;
+  return { std: (bisFt - vonFt) / fpm / 60, quelle: 'Rate am Boden' };
+}
+
+function treibstoffPlan(sd, eta, tas) {
+  if (!state.route || !eta) return null;
+  const ac = acDaten();
+  if (!ac || !(ac.reiseLph > 0)) return null;
+  const samples = state.route.samples, N = samples.length;
+  const gesamtKm = state.route.length;
+  const startM = sd && sd.terrain && Number.isFinite(sd.terrain[0]) ? sd.terrain[0] : NaN;
+  const planM = (Number(el.alt.value) || 0) / FT_PER_M;
+  if (!Number.isFinite(startM) || !(planM > startM)) return null;
+
+  const mittel = (vonKm, bisKm) => {
+    let sum = 0, n = 0;
+    for (let j = 0; j < N; j++) {
+      if (samples[j].s < vonKm || samples[j].s > bisKm) continue;
+      if (Number.isFinite(eta.comp[j])) { sum += eta.comp[j]; n++; }
+    }
+    return n ? sum / n : meanComp(eta.comp);
+  };
+
+  // Steigflug
+  const fpmFeld = Number((document.getElementById('steigFpm') || {}).value) || ac.fpm;
+  const stz = steigZeitStd(ac, startM * FT_PER_M, planM * FT_PER_M, fpmFeld);
+  if (!stz) return null;
+  const stp = steigProfil(sd, samples, N);
+  const steigKmStill = stp && !stp.ueberZiel ? stp.sToc : null;
+  const steigTas = steigKmStill && stz.std > 0 ? (steigKmStill * NM_PER_KM) / stz.std : tas * 0.8;
+  const compSteig = mittel(0, Math.min(gesamtKm, steigKmStill || gesamtKm * 0.2));
+  const steigKm = Math.max(0, (steigTas + compSteig) * stz.std / NM_PER_KM);
+  const steigL = stz.std * (ac.steigLph || ac.reiseLph);
+
+  // Sinkflug: sinkProfil rechnet Strecke und Zeit schon, samt Gleitwinkel und Fahrt
+  const sp = sinkProfil(sd);
+  let sinkStd = 0, sinkKm = 0;
+  if (sp && sp.sichtbar && Number.isFinite(sp.minuten) && sp.minuten > 0) {
+    sinkStd = sp.minuten / 60;
+    sinkKm = Number.isFinite(sp.sinkKm) ? sp.sinkKm : 0;
+  }
+  const sinkL = sinkStd * ac.reiseLph;
+
+  // Reiseflug: was zwischen Steig- und Sinkflug uebrig bleibt
+  const reiseKm = Math.max(0, gesamtKm - steigKm - sinkKm);
+  const compReise = mittel(steigKm, gesamtKm - sinkKm);
+  const gsReise = Math.max(40, tas + compReise);
+  const reiseStd = (reiseKm * NM_PER_KM) / gsReise;
+  const reiseL = reiseStd * ac.reiseLph;
+
+  const rollL = Math.max(0, Number((document.getElementById('rollL') || {}).value) || 0);
+  const flugL = steigL + reiseL + sinkL;
+  const reserveStd = 0.5;                                  // 30 min, VFR am Tag ueblich
+  const reserveL = reserveStd * ac.reiseLph;
+  const gesamtL = rollL + flugL + reserveL;
+  return { ac, stz, steigStd: stz.std, steigKm, steigL, compSteig,
+           reiseStd, reiseKm, reiseL, compReise, gsReise,
+           sinkStd, sinkKm, sinkL, rollL, reserveStd, reserveL, flugL, gesamtL,
+           nutzL: ac.nutzL || 0, reichtNicht: ac.nutzL > 0 && gesamtL > ac.nutzL,
+           gesamtStd: stz.std + reiseStd + sinkStd };
+}
+
+/* ---------- Vereisung ----------
+   Gesucht werden Zellen zwischen Gelaende und Plan-Hoehe, in denen es gleichzeitig
+   kalt genug und feucht genug ist: Temperatur zwischen 0 und -20 Grad und relative
+   Feuchte ab 95 Prozent, also in Wolke. Das ist der Bereich, in dem unterkuehlte
+   Troepfchen vorkommen; am gefaehrlichsten ist er zwischen 0 und -15 Grad.
+
+   Das Modell sieht keine Troepfchengroesse. Es sagt also, WO Vereisung moeglich
+   ist, nicht wie stark sie wird. Gefrierender Niederschlag wird gesondert
+   gemeldet - der ist fuer ein Flugzeug ohne Enteisung immer ein Grund umzukehren.
+
+   Ein Flugzeug ohne Enteisung hat in Wolke bei Minusgraden nichts verloren. Diese
+   Bewertung ersetzt weder SIGMET noch GAFOR noch den Blick auf die Vorhersage. */
+function vereisungsLage(sd) {
+  if (!sd || !sd.terrain || !state.route) return null;
+  const hg = getHg(sd);
+  if (!hg || !hg.T || !hg.RH) return null;
+  const N = sd.N, samples = state.route.samples;
+  const planM = (Number(el.alt.value) || 0) / FT_PER_M;
+  const iPlan = clamp(Math.round(planM / ALT_STEP_M), 0, ROWS - 1);
+  let km = 0, kaelteste = NaN, vonM = Infinity, bisM = -Infinity, gefrKm = 0, spalten = 0;
+  for (let j = 0; j < N; j++) {
+    const breite = j < N - 1 ? samples[j + 1].s - samples[j].s
+                             : (N > 1 ? samples[j].s - samples[j - 1].s : 0);
+    if (sd.wx && sd.wx.code && isFreezingPrecip(sd.wx.code[j])) gefrKm += breite;
+    const gnd = sd.terrain[j];
+    const iGnd = clamp(Math.ceil(gnd / ALT_STEP_M), 0, ROWS - 1);
+    let trifft = false;
+    for (let i = iGnd; i <= iPlan; i++) {
+      const k = i * N + j, T = hg.T[k], RH = hg.RH[k];
+      if (!Number.isFinite(T) || !Number.isFinite(RH)) continue;
+      const c = T - 273.15;
+      if (c <= 0 && c >= -20 && RH >= 95) {
+        trifft = true;
+        const z = i * ALT_STEP_M;
+        if (z < vonM) vonM = z;
+        if (z > bisM) bisM = z;
+        if (!Number.isFinite(kaelteste) || c < kaelteste) kaelteste = c;
+      }
+    }
+    if (trifft) { km += breite; spalten++; }
+  }
+  return { km, gefrKm, kaelteste, vonM, bisM, spalten,
+           trifft: spalten > 0, planM };
+}
+
 function renderLegs() {
   const box = document.getElementById('legs');
   if (!box) return;
@@ -2912,11 +3120,101 @@ function renderLegs() {
       return `<details class="legsug"><summary><b>Lufträume entlang der Strecke (${rows.length})</b></summary>${state.asOn === false ? 'ausgeblendet' : (rows.length ? rows.join('<br>') : 'keine')}</details>`;
     })()
     + (() => {
+      // Wind an der Zielbahn
+      if (!full) return '';
+      const sd = stepData(state.stepIdx);
+      const w = sd ? zielWind(sd) : null;
+      if (!w) return '';
+      const liste = bahnenMitWind(w);
+      const kopf = `<b>Wind am Ziel${w.code ? ' ' + escHtml(w.code) : ''}:</b> `
+        + (Number.isFinite(w.dir)
+            ? `${String(Math.round(w.dir / 10) * 10 || 360).padStart(3, '0')}\u00b0 / ${fmtInt(w.kt)} kt`
+            : `unter 1 kt`)
+        + ` <small>(Modell, ${fmtInt((w.messM - w.platzM) * FT_PER_M)} ft \u00fcber Platz)</small>`;
+      if (!liste.length) {
+        return `<div class="legsug">${kopf}<br><small>Keine Bahndaten f\u00fcr diesen Platz \u2013 ohne Bahnrichtung keine Seitenwindkomponente.</small></div>`;
+      }
+      const zeilen = liste.slice(0, 6).map((x) => {
+        const g = x.gegen >= 0
+          ? `Gegenwind ${fmtInt(x.gegen)} kt`
+          : `<span style="color:#ec4647">R\u00fcckenwind ${fmtInt(-x.gegen)} kt</span>`;
+        const q = x.quer < 0.5 ? 'kein Seitenwind'
+          : `Seitenwind ${fmtInt(x.quer)} kt von ${x.vonLinks ? 'links' : 'rechts'}`;
+        return `<tr><td><b>${escHtml(x.name)}</b></td><td>${fmtInt(x.richt)}\u00b0</td>`
+             + `<td>${g}</td><td>${q}</td>`
+             + `<td><small>${escHtml(x.b.belag)}${x.b.laenge ? ', ' + fmtInt(x.b.laenge) + ' m' : ''}`
+             + `${x.b.genau ? '' : ', Kurs gerundet'}</small></td></tr>`;
+      }).join('');
+      return `<details class="legsug" open><summary>${kopf}</summary>`
+        + `<table><thead><tr><th>Bahn</th><th>Kurs</th><th>L\u00e4ngs</th><th>Quer</th><th></th></tr></thead>`
+        + `<tbody>${zeilen}</tbody></table>`
+        + `<div class="legnote">Modellwind rund ${fmtInt((w.messM - w.platzM) * FT_PER_M)} ft \u00fcber dem Platz \u2013 <b>nicht</b> der Bodenwind. `
+        + `Reibung dreht den Wind darunter typisch 10 bis 30 Grad nach links und bremst ihn ab, der gemeldete Bodenwind ist also meist schw\u00e4cher und kommt weiter links her. `
+        + `Zum Planen der Bahnwahl, nicht zum Landen \u2013 daf\u00fcr gilt ATIS, AFIS oder der Windsack. `
+        + `Bahnkurse rechtweisend aus den Platzdaten.</div></details>`;
+    })()
+    + (() => {
+      // Treibstoff ueber die Route
+      if (!full || !eta) return '';
+      const sd = stepData(state.stepIdx);
+      const tb = sd ? treibstoffPlan(sd, eta, tas) : null;
+      if (!tb) {
+        return acDaten() ? '' : '<div class="legnote">Treibstoffrechnung: noch kein Flugzeug gew\u00e4hlt \u2013 w\u00e4hle eines im Reiter Flugzeugdaten, dann rechnet sie mit.</div>';
+      }
+      const z = (n, wert, zeit, km, note) =>
+        `<tr><td>${n}</td><td>${fmtNum(wert, 1)}</td><td>${zeit ? fmtInt(zeit * 60) : ''}</td>`
+        + `<td>${km ? fmtNum(km * NM_PER_KM, 0) : ''}</td><td><small>${note || ''}</small></td></tr>`;
+      const warn = tb.reichtNicht
+        ? `<div class="legnote" style="color:#ec4647"><b>Mehr als der nutzbare Vorrat.</b> `
+          + `Erforderlich ${fmtNum(tb.gesamtL, 1)} L, nutzbar ${fmtInt(tb.nutzL)} L \u2013 so geht der Flug nicht.</div>`
+        : tb.nutzL > 0
+          ? `<div class="legnote">Nutzbar ${fmtInt(tb.nutzL)} L, davon blieben <b>${fmtNum(tb.nutzL - tb.gesamtL, 1)} L</b> \u00fcbrig (${fmtInt((tb.nutzL - tb.gesamtL) / tb.ac.reiseLph * 60)} min Reiseflug).</div>`
+          : '';
+      return `<details class="legsug" open><summary><b>Treibstoff: ${fmtNum(tb.gesamtL, 1)} L erforderlich</b> `
+        + `<small>(${escHtml(tb.ac.name || tb.ac.id)})</small></summary>`
+        + `<table><thead><tr><th>Abschnitt</th><th>L</th><th>min</th><th>NM</th><th></th></tr></thead><tbody>`
+        + z('Anlassen, Rollen', tb.rollL, 0, 0, 'deine Eingabe')
+        + z('Steigflug', tb.steigL, tb.steigStd, tb.steigKm, `${fmtInt(tb.ac.steigLph || tb.ac.reiseLph)} L/h, Zeit aus ${escHtml(tb.stz.quelle)}`)
+        + z('Reiseflug', tb.reiseL, tb.reiseStd, tb.reiseKm, `${fmtInt(tb.ac.reiseLph)} L/h, GS ${fmtInt(tb.gsReise)} kt (Wind ${tb.compReise >= 0 ? '+' : ''}${fmtInt(tb.compReise)} kt)`)
+        + (tb.sinkStd > 0 ? z('Sinkflug', tb.sinkL, tb.sinkStd, tb.sinkKm, 'mit Reiseverbrauch gerechnet, liegt auf der sicheren Seite') : '')
+        + `<tr><td><b>Flug</b></td><td><b>${fmtNum(tb.flugL, 1)}</b></td><td><b>${fmtInt(tb.gesamtStd * 60)}</b></td><td></td><td></td></tr>`
+        + z('Reserve 30 min', tb.reserveL, tb.reserveStd, 0, 'VFR am Tag \u00fcblich; was gilt, steht in NCO.OP.125')
+        + `<tr><td><b>Erforderlich</b></td><td><b>${fmtNum(tb.gesamtL, 1)}</b></td><td></td><td></td><td></td></tr>`
+        + `</tbody></table>${warn}`
+        + `<div class="legnote">Nicht enthalten: Warteschleifen, Umwege um Wetter, der Flug zum Ausweichplatz, Steig- und Sinkflug nach einer Freigabe\u00e4nderung. `
+        + `${tb.stz.quelle === 'Handbuch' ? 'Die Steigzeit kommt aus der Steigflugtabelle des Handbuchs.' : 'Die Steigzeit rechnet mit gleichbleibender Rate \u2013 in Wirklichkeit steigt das Flugzeug oben langsamer, der Steigflug dauert also l\u00e4nger und kostet mehr.'} `
+        + `Eine Planungsgr\u00f6\u00dfe, keine Freigabe zum Start mit knappem Tank.</div></details>`;
+    })()
+    + (() => {
+      // Vereisung
+      if (!full) return '';
+      const sd = stepData(state.stepIdx);
+      const v = sd ? vereisungsLage(sd) : null;
+      if (!v) return '';
+      const gefr = v.gefrKm > 0.5
+        ? `<div class="legnote" style="color:#ec4647"><b>Gefrierender Niederschlag auf ${fmtNum(v.gefrKm * NM_PER_KM, 0)} NM.</b> `
+          + `Ohne Enteisung ist das ein Grund umzukehren \u2013 er lagert Klareis ab, schneller als jede Wolke.</div>`
+        : '';
+      if (!v.trifft) {
+        return `<div class="legsug"><b>Vereisung:</b> unter der Plan-H\u00f6he keine Zelle mit Minusgraden in Wolke.${gefr}</div>`;
+      }
+      const stark = v.kaelteste > -15;
+      return `<details class="legsug" open><summary><b>Vereisung m\u00f6glich auf ${fmtNum(v.km * NM_PER_KM, 0)} NM</b></summary>`
+        + `<div>Zwischen <b>${fmtInt(v.vonM * FT_PER_M)}</b> und <b>${fmtInt(v.bisM * FT_PER_M)} ft</b>, `
+        + `k\u00e4lteste betroffene Schicht ${fmtNum(v.kaelteste, 0)} \u00b0C. `
+        + (stark ? 'Das liegt im Bereich, in dem unterk\u00fchlte Tropfen am h\u00e4ufigsten sind.'
+                 : 'Unter -15 \u00b0C \u00fcberwiegen Eiskristalle, die weniger anhaften.')
+        + `</div>${gefr}`
+        + `<div class="legnote">Gefunden wurden Zellen zwischen Gel\u00e4nde und Plan-H\u00f6he mit 0 bis -20 \u00b0C und mindestens 95 % Feuchte, also in Wolke. `
+        + `Das Modell kennt keine Tropfengr\u00f6\u00dfe \u2013 es sagt <b>wo</b> Vereisung m\u00f6glich ist, nicht wie stark sie wird. `
+        + `Ein Flugzeug ohne Enteisung hat in Wolke bei Minusgraden nichts verloren. Ersetzt weder SIGMET noch GAFOR noch die amtliche Vorhersage.</div></details>`;
+    })()
+    + (() => {
       const alts = alternatesAlong(r);
       return `<div class="legsug"><b>Ausweichplätze (≤ 15 km zur Strecke):</b> ${alts.length ? alts.slice(0, 12).map((a) => `${escHtml(a.code)} bei ${fmtNum(a.s * NM_PER_KM, 0)} NM`).join(' · ') : 'keine'}</div>`;
     })()
     + '<div class="legnote">Tipp: Route auf der Karte zeichnen oder Flugplatz eintippen und Enter. 1 s auf den Querschnitt drücken zeigt Gefahren, Wetter und Lufträume an dieser Stelle.</div>'
-    + '<button type="button" id="gpxBtn">GPX exportieren</button> <button type="button" id="msfsBtn">MSFS 2024 exportieren (.pln)</button> <button type="button" id="sdBtn">SkyDemon exportieren (.flightplan)</button> <button type="button" id="notamBtn">NOTAMs der Strecke ansehen ↗</button>';
+    + '<button type="button" id="gpxBtn">GPX exportieren</button> <button type="button" id="msfsBtn">MSFS 2024 exportieren (.pln)</button> <button type="button" id="sdBtn">SkyDemon exportieren (.flightplan)</button> <button type="button" id="notamBtn">NOTAMs der Strecke ansehen ↗</button> <button type="button" id="pprBtn" title="Öffnet v-tower in einem neuen Tab. Die App beantragt nichts und sendet nichts dorthin – das Ausfüllen und Absenden bleibt beim Piloten.">PPR beantragen (v-tower) ↗</button>';
   box.hidden = false;
   const sb = box.querySelector('#sugBtn');
   if (sb) sb.addEventListener('click', () => {
@@ -2941,6 +3239,11 @@ function renderLegs() {
   box.querySelector('#gpxBtn').addEventListener('click', exportGpx);
   // NOTAM-Karte im Ausschnitt der Strecke, mit 15 km Rand. Übergeben wird nur der Ausschnitt.
   box.querySelector('#notamBtn').addEventListener('click', () => window.open(notamUrl(state.route.samples), '_blank', 'noopener'));
+  /* Nur ein Verweis. Es wird nichts uebertragen, keine Route, kein Platz, kein
+     Name - v-tower oeffnet sich leer, und ob und wofuer dort ein PPR beantragt
+     wird, entscheidet der Pilot. */
+  const pb = box.querySelector('#pprBtn');
+  if (pb) pb.addEventListener('click', () => window.open('https://v-tower.vereinsflieger.de/', '_blank', 'noopener'));
   box.querySelector('#msfsBtn').addEventListener('click', exportMsfs);
   box.querySelector('#sdBtn').addEventListener('click', exportFlightplan);
 }
