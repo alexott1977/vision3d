@@ -3140,6 +3140,31 @@ function betriebBekannt(code) {
   return !!(d && d.plaetze && d.plaetze[code]);
 }
 
+function platzName(code) {
+  const d = state.bahnAlle;
+  const p = d && d.plaetze && d.plaetze[code];
+  return p && p.n ? p.n : '';
+}
+
+/* Steht im Hinweis das Wort PPR? Das ist ausdruecklich nur eine Textsuche und keine
+   Auslegung - deshalb sagt die Anzeige auch "im Hinweis steht PPR" und nicht "PPR
+   erforderlich". Wie lange vorher und bei wem, steht im Hinweis selbst; verbindlich
+   ist die AIP VFR. */
+function nenntPPR(code) {
+  const d = state.bahnAlle;
+  const p = d && d.plaetze && d.plaetze[code];
+  if (!p) return false;
+  return /\bPPR\b/i.test(`${p.hw || ''} ${p.zh || ''}`);
+}
+
+/* Die Bahndaten einmal anfordern, wenn eine Anzeige sie braucht. Das Merkzeichen wird
+   vor dem await gesetzt, sonst dreht ein fehlschlagender Abruf eine Schleife. */
+function betriebLaden(danach) {
+  if (state.bahnAlle || state.abBetriebVersucht) return;
+  state.abBetriebVersucht = true;
+  holeBahnen().then(() => { if (state.bahnAlle && danach) danach(); });
+}
+
 function renderLegs() {
   const box = document.getElementById('legs');
   if (!box) return;
@@ -3177,6 +3202,33 @@ function renderLegs() {
         rows.push(`${escHtml(b.a.name)} (${escHtml(fmtAsLimit(b.a.loRaw))} – ${escHtml(fmtAsLimit(b.a.hiRaw))})${b.onRun ? ' ⚠ Plan-Höhe' : ''}`);
       }
       return `<details class="legsug"><summary><b>Lufträume entlang der Strecke (${rows.length})</b></summary>${state.asOn === false ? 'ausgeblendet' : (rows.length ? rows.join('<br>') : 'keine')}</details>`;
+    })()
+    + (() => {
+      // Betriebsangabe am Zielflugplatz. Bewusst NICHT an "full" gebunden: ob der Platz
+      // offen ist, hat mit dem Wetterpaket nichts zu tun, und gerade ohne Wetter plant
+      // man oft zuerst. Steht vor dem Wind, weil ein geschlossener Platz die Bahnwahl
+      // erledigt.
+      const zc = zielCode();
+      if (!zc) return '';
+      betriebLaden(renderLegs);
+      if (!state.bahnAlle) return '';
+      const nam = platzName(zc);
+      const kopf = `<b>Betrieb am Ziel ${escHtml(zc)}</b>${nam ? ` <small>${escHtml(nam)}</small>` : ''}`;
+      const ang = betriebAngabe(zc);
+      if (!ang) {
+        return `<div class="legsug">${kopf}<br><small style="opacity:.75">`
+          + (betriebBekannt(zc)
+              ? 'Keine Betriebsangabe in den Daten. Das hei\u00dft <b>nicht</b>, dass der Platz offen ist \u2013 die Quelle schweigt dazu.'
+              : 'Platz nicht in den Bahndaten.')
+          + ' Betriebszeiten und PPR stehen in der AIP VFR.</small></div>';
+      }
+      const ppr = nenntPPR(zc)
+        ? `<div style="margin-top:6px;color:#b45309"><b>Im Hinweis steht PPR</b> \u2013 dann vor dem Start anrufen oder anmelden. `
+          + `Wie lange vorher und bei wem, steht im Text darunter.</div>`
+        : '';
+      return `<div class="legsug">${kopf}${ppr}<div style="margin-top:6px">${ang}</div>`
+        + `<div class="legnote">Aus open flightmaps (OFMX), unver\u00e4ndert \u00fcbernommen. `
+        + `Verbindlich ist die AIP VFR; kurzfristige \u00c4nderungen stehen im NOTAM.</div></div>`;
     })()
     + (() => {
       // Wind an der Zielbahn
@@ -3274,10 +3326,7 @@ function renderLegs() {
       if (!alts.length) return '<div class="legsug"><b>Ausweichplätze (≤ 15 km zur Strecke):</b> keine</div>';
       /* Die Bahndaten tragen die Betriebsangaben. Ohne sie gibt es nur die Liste;
          angefordert werden sie hier, weil gerade diese Zeile sie braucht. */
-      if (!state.bahnAlle && !state.abBetriebVersucht) {
-        state.abBetriebVersucht = true;
-        holeBahnen().then(() => { if (state.bahnAlle) renderLegs(); });
-      }
+      betriebLaden(renderLegs);
       const zeilen = alts.slice(0, 12).map((a) => {
         const ang = betriebAngabe(a.code);
         const kurz = ang
